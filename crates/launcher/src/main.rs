@@ -4,9 +4,12 @@
 //!   winarny setup    installs what is missing
 //!   winarny start    runs the desktop
 //!   winarny show     is the window that shows the desktop
+//!   winarny uninstall removes it again
 //!   winarny licenses prints the licenses of all that is inside
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod install;
 #[cfg(windows)]
 mod setup;
 #[cfg(windows)]
@@ -30,7 +33,7 @@ fn main() {
 #[cfg(windows)]
 mod app {
     use crate::wsl::Wsl;
-    use crate::{setup, start, window};
+    use crate::{install, setup, start, window};
     use clap::{Parser, Subcommand};
     use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE};
 
@@ -53,6 +56,9 @@ mod app {
         /// For tests: a program in place of wsl.exe.
         #[arg(long, global = true, hide = true)]
         wsl: Option<std::path::PathBuf>,
+        /// For tests: another name in the Start menu, or none for no entry.
+        #[arg(long, global = true, hide = true, default_value = "Winarny")]
+        entry: String,
     }
 
     #[derive(Subcommand)]
@@ -63,6 +69,8 @@ mod app {
         Check,
         /// Run the desktop.
         Start(start::Options),
+        /// Remove Winarny, and its Linux if you want.
+        Uninstall,
         /// Print the licenses of Winarny and all that is inside.
         Licenses,
         /// Show a desktop that runs already.
@@ -95,7 +103,7 @@ mod app {
         let args = Args::parse();
         let wsl = Wsl::new(args.distro, args.wsl);
         match args.what {
-            None => match window::main(wsl) {
+            None => match window::main(wsl, args.entry) {
                 Ok(()) => 0,
                 Err(e) => {
                     window::complain(&format!("{e:#}"));
@@ -117,6 +125,7 @@ mod app {
                 }
                 0
             }
+            Some(What::Uninstall) => install::remove(&wsl, &args.entry),
             Some(What::Licenses) => {
                 use std::io::Write;
                 // Whoever reads this may stop early, which is no error.

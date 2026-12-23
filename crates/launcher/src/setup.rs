@@ -140,7 +140,7 @@ fn gather(wsl: &Wsl) -> Result<Facts> {
 }
 
 /// Their names, the default one first. Fails quietly without any.
-fn distros(wsl: &Wsl) -> Result<Vec<String>> {
+pub fn distros(wsl: &Wsl) -> Result<Vec<String>> {
     let out = wsl.ask(&["--list", "--quiet"])?;
     Ok(if out.fine {
         out.text.lines().map(str::to_owned).collect()

@@ -46,6 +46,18 @@ Your own Hyprland settings go in `~/.config/winarny/hyprland.lua` in Linux. The
 launcher keeps its settings and log in `%LOCALAPPDATA%\winarny`, and the desktop
 keeps logs in `~/.local/share/winarny/logs`.
 
+### Start menu and uninstalling
+
+Pressing **Install** or **Start desktop** also puts Winarny in the Start menu, for
+your Windows user only. The entry opens a copy in `%LOCALAPPDATA%\Programs\Winarny`,
+so the downloaded file can go. To update, open a newer `winarny.exe` and press the
+button there: it replaces the copy.
+
+To remove it, choose **Uninstall** under *Settings > Apps > Installed apps*, or run
+`.\winarny.exe uninstall`. It asks whether to delete `winarny-arch` too, **with all
+files in it**, or to keep it for a later installation. WSL and other distros stay.
+So do copies of `winarny.exe` elsewhere, and shortcuts made by hand.
+
 ### Processor and memory
 
 Linux can use all processor cores, shared with Windows, and up to about half of
@@ -127,6 +139,7 @@ More tests, for a machine with the GPU:
 wsl -d winarny-arch bash linux/video/test.sh      # compares with CPU decoding
 wsl -d winarny-arch bash linux/video/attack.sh    # tries to break the decoder
 .\bin\launcher-test.ps1
+.\bin\install-test.ps1                           # Start menu and uninstalling, with a made-up user
 wsl -d winarny-arch bash bin/clips.sh             # the clips for the next tests, once
 .\bin\browser-test.ps1 'support,v1080' -Seconds 36
 ```

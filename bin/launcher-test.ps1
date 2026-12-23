@@ -8,9 +8,10 @@ function Find($c) { [L]::FindWindow($c, [NullString]::Value) }
 function Text($i) { $s = [Text.StringBuilder]::new(99); [void][L]::GetWindowText([L]::GetDlgItem((Find 'winarny-launcher'), $i), $s, 99); "$s" }
 function Wait-For($test, $s = 25) { $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalSeconds -lt $s) { if (& $test) { return [math]::Round($w.Elapsed.TotalSeconds, 1) }; Start-Sleep -Milliseconds 50 }; 'NEVER' }
 function Shot($to) { Start-Sleep -Milliseconds 400; $r = New-Object L+R; $w = Find 'winarny-launcher'; [void][L]::GetWindowRect($w, [ref]$r); $b = [Drawing.Bitmap]::new($r.r - $r.l, $r.b - $r.t); $g = [Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc(); [void][L]::PrintWindow($w, $dc, 2); $g.ReleaseHdc($dc); $b.Save("$PSScriptRoot\launcher-$to.png") }
-$p = Start-Process .\winarny.exe -PassThru
+# Without an entry in the Start menu, which install-test.ps1 tests.
+$p = Start-Process .\winarny.exe -PassThru -ArgumentList '--entry='
 "window after: $(Wait-For { (Find 'winarny-launcher') -ne 0 } 5) s; buttons: $(Text 1) | $(Text 10) | $(Text 11)"; Shot idle
-Start-Process .\winarny.exe; Start-Sleep 1; "launchers after a second start: $(@(Get-Process winarny).Count)"
+Start-Process .\winarny.exe -ArgumentList '--entry='; Start-Sleep 1; "launchers after a second start: $(@(Get-Process winarny).Count)"
 [void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 1, 0); Start-Sleep -Milliseconds 300; "pressed: $(Text 1)"; Shot starting
 "desktop after: $(Wait-For { (Find 'winarny') -ne 0 }) s"; Start-Sleep 3
 "button: $(Text 1); launcher minimised: $([L]::IsIconic((Find 'winarny-launcher'))); desktop in front: $([L]::GetForegroundWindow() -eq (Find 'winarny'))"
@@ -33,7 +34,7 @@ echo arch=yes& echo encoder=yes& if exist done (echo missing=& echo user=a) else
 )
 exit /b 0
 "@
-function Open-Fake { $script:p = Start-Process .\winarny.exe -PassThru -ArgumentList '--wsl', "`"$d\wsl.cmd`""; [void](Wait-For { (Find 'winarny-launcher') -ne 0 } 5) }
+function Open-Fake { $script:p = Start-Process .\winarny.exe -PassThru -ArgumentList '--entry=', '--wsl', "`"$d\wsl.cmd`""; [void](Wait-For { (Find 'winarny-launcher') -ne 0 } 5) }
 function Close-Fake { [void][L]::PostMessage((Find 'winarny-launcher'), 0x10, 0, 0); [void]$p.WaitForExit(4000) }
 Set-Content "$d\broken" x; Open-Fake
 "without WSL: offers to install after $(Wait-For { (Text 1) -eq 'Install' } 8) s"; Shot lacking

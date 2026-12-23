@@ -58,6 +58,8 @@ struct Launcher {
     firefox: HWND,
     microphone: HWND,
     wsl: Wsl,
+    /// The name in the Start menu; empty for none.
+    entry: String,
     folder: PathBuf,
     /// What a look at what is installed will find.
     checked: Option<Receiver<Check>>,
@@ -105,6 +107,11 @@ impl Launcher {
     }
 
     fn begin(&mut self) -> Result<State> {
+        if !self.entry.is_empty() {
+            // The desktop works without. It fails while a desktop runs from
+            // the older copy, and is tried again at the next start.
+            let _ = crate::install::add(&self.entry);
+        }
         if matches!(self.state, State::Lacking(_)) {
             return Ok(State::Installing(self.spawn(&["setup"])?));
         }
@@ -421,7 +428,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-pub fn main(wsl: Wsl) -> Result<()> {
+pub fn main(wsl: Wsl, entry: String) -> Result<()> {
     // SAFETY: Win32 calls whose arguments live across them; the window
     // procedure is a plain function.
     unsafe {
@@ -511,6 +518,7 @@ pub fn main(wsl: Wsl) -> Result<()> {
             microphone: button(MICROPHONE, [166, 196, 128, 40])?,
             firefox: button(FIREFOX, [304, 196, 128, 40])?,
             wsl,
+            entry,
             folder: PathBuf::from(own).join("winarny"),
             checked: None,
             step: String::new(),
