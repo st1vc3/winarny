@@ -1101,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "winarny-agent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1118,7 +1118,7 @@ dependencies = [
 
 [[package]]
 name = "winarny-driver"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "winarny-sys",
@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "winarny-for-hyprland"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "winarny-sys",
@@ -1135,7 +1135,7 @@ dependencies = [
 
 [[package]]
 name = "winarny-for-programs"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "winarny-sys",
@@ -1143,7 +1143,7 @@ dependencies = [
 
 [[package]]
 name = "winarny-host"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "winarny-launcher"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1165,14 +1165,14 @@ dependencies = [
 
 [[package]]
 name = "winarny-proto"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "snow",
 ]
 
 [[package]]
 name = "winarny-session"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -1180,11 +1180,11 @@ dependencies = [
 
 [[package]]
 name = "winarny-sys"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "winarny-video"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "winarny-sys",
