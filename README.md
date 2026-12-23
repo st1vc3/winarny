@@ -129,4 +129,5 @@ minute, or after a jump, so longer tests there have to be done by hand.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The definitions in `crates/sys` are made from headers of
+others, whose notices are in [crates/sys/NOTICES.txt](crates/sys/NOTICES.txt).
