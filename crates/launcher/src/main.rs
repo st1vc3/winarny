@@ -11,6 +11,10 @@
 #[cfg(windows)]
 mod install;
 #[cfg(windows)]
+mod progress;
+#[cfg(windows)]
+mod servers;
+#[cfg(windows)]
 mod setup;
 #[cfg(windows)]
 mod start;

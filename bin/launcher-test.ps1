@@ -29,7 +29,7 @@ if "%~2"=="--no-distribution" (echo x>on& exit /b 0)
 if "%~1"=="--list" (echo NixOS& if exist arch echo winarny-arch
 exit /b 0)
 if "%~2"=="archlinux" if exist broken (echo Fehlercode: Wsl/InstallDistro/Service/RegisterDistro/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED& exit /b 1) else (echo x>arch& exit /b 0)
-if "%~1"=="-d" (findstr "useradd" >nul && (echo installing firefox...& ping -n 3 127.0.0.1 >nul& echo x>done& exit /b 0)
+if "%~1"=="-d" (findstr "useradd" >nul && (echo Package ^(4^) New Version& echo Total Download Size:   446.15 MiB& echo @got 100000000& ping -n 2 127.0.0.1 >nul& echo @got 130000000& ping -n 2 127.0.0.1 >nul& echo @got 160000000& ping -n 3 127.0.0.1 >nul& echo checking keyring...& echo installing firefox...& ping -n 2 127.0.0.1 >nul& echo x>done& exit /b 0)
 echo arch=yes& echo encoder=yes& if exist done (echo missing=& echo user=a) else echo missing=firefox
 )
 exit /b 0
@@ -43,7 +43,7 @@ Set-Content "$d\broken" x; Open-Fake
 [void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 1, 0); Answer
 "virtualization is off: gave up after $(Wait-For { (Text 1) -eq 'Start desktop' } 15) s"; Shot failed; Close-Fake
 Remove-Item "$d\broken"; Open-Fake; [void](Wait-For { (Text 1) -eq 'Install' } 8)
-[void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 1, 0); Answer; Start-Sleep 2; "installing: $(Text 1)"; Shot installing
+[void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 1, 0); Answer; Start-Sleep 3; "installing: $(Text 1)"; Shot installing
 "installed after: $(Wait-For { (Text 1) -eq 'Start desktop' } 20) s"; Shot installed; Close-Fake
 'what was asked of wsl.exe:'; Get-Content "$d\calls.txt" | Group-Object | ForEach-Object { "  $($_.Count)x $($_.Name)" }
 Remove-Item $d -Recurse

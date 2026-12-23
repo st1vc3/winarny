@@ -2,6 +2,7 @@
 
 mod account;
 
+use crate::progress::{Pace, Progress, read};
 use crate::setup::{Account, Check, Need, check, suggested_name};
 use crate::start::{NEEDS_SETUP, reason};
 use crate::wsl::{NO_CONSOLE, Wsl};
@@ -13,6 +14,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::Instant;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
@@ -33,6 +35,8 @@ const FIREFOX: usize = 11;
 const MICROPHONE: usize = 12;
 const LICENSES: usize = 20;
 const ACCOUNT: usize = 21;
+/// Where it says what goes on.
+const STATUS: [i32; 4] = [28, 60, 404, 58];
 
 /// Red, green and blue as Windows wants them.
 const fn color(rgb: u32) -> COLORREF {
@@ -73,6 +77,8 @@ struct Launcher {
     /// What to say once the setup that runs is through.
     done: &'static str,
     step: String,
+    progress: Option<Progress>,
+    pace: Pace,
     full: bool,
     fox: bool,
     mic: bool,
@@ -139,6 +145,7 @@ impl Launcher {
         }
         if lacking || account.is_some() {
             self.step.clear();
+            self.progress = None;
             self.done = if lacking {
                 "Everything is installed. Press the button to start."
             } else {
@@ -271,34 +278,40 @@ impl Launcher {
         Some(SW_SHOWMINNOACTIVE)
     }
 
-    /// Shows the newest step in the log.
+    /// Shows the newest step in the log, and how far it is.
     fn show_progress(&mut self) {
         let log = self.read_log();
-        let step = log
-            .lines()
-            .rev()
-            .find_map(|l| l.strip_prefix("> "))
-            .unwrap_or("Starting")
-            .to_owned();
-        if step != self.step {
-            self.step = step;
-            // SAFETY: our own window.
-            let _ = unsafe { InvalidateRect(Some(self.window), None, true) };
+        let (step, progress) = read(&log);
+        self.pace.see(Instant::now(), progress);
+        if step == self.step && progress == self.progress {
+            return;
+        }
+        self.step = step.to_owned();
+        self.progress = progress;
+        // SAFETY: our own windows.
+        unsafe {
+            let _ = SetWindowTextW(self.start, &HSTRING::from(self.start_text()));
+            let _ = InvalidateRect(Some(self.start), None, false);
+            let _ = InvalidateRect(Some(self.window), Some(&self.area(STATUS)), true);
+        }
+    }
+
+    fn start_text(&self) -> String {
+        match (&self.state, self.progress) {
+            (State::Lacking(_), _) => "Install".into(),
+            (State::Installing(_), Some(p)) => format!("Installing… {:.0} %", (p.share() * 100.0).floor()),
+            (State::Installing(_), None) => "Installing…".into(),
+            (State::Starting(_), _) => "Starting…".into(),
+            (State::Running(_), _) => "Running".into(),
+            _ => "Start desktop".into(),
         }
     }
 
     fn refresh(&self) {
-        let start = match self.state {
-            State::Lacking(_) => "Install",
-            State::Installing(_) => "Installing…",
-            State::Starting(_) => "Starting…",
-            State::Running(_) => "Running",
-            _ => "Start desktop",
-        };
         let on = |on| if on { "on" } else { "off" };
         // SAFETY: our own windows, on their own thread.
         unsafe {
-            let _ = SetWindowTextW(self.start, &HSTRING::from(start));
+            let _ = SetWindowTextW(self.start, &HSTRING::from(self.start_text()));
             let text = format!("Full screen: {}", on(self.full));
             let _ = SetWindowTextW(self.fullscreen, &HSTRING::from(text));
             let text = format!("Open Firefox: {}", on(self.fox));
@@ -330,7 +343,11 @@ impl Launcher {
                     BRIGHT,
                 )
             }
-            State::Installing(_) => (format!("{}\nYou can go on working meanwhile.", self.step), DIM),
+            State::Installing(_) => {
+                let far = self.progress.map(|p| p.describe(self.pace.speed()) + "\n");
+                let far = far.unwrap_or_default();
+                (format!("{}\n{far}You can go on working meanwhile.", self.step), DIM)
+            }
             State::Starting(_) => ("Starting Linux. This takes a few seconds.".into(), DIM),
             State::Running(_) => ("The desktop is running.".into(), DIM),
             State::Failed(why) => (format!("{why}\nMore in {}", self.log().display()), WRONG),
@@ -362,7 +379,7 @@ impl Launcher {
             let hint = "Win+Shift+Q closes the desktop and everything open in it.\nCtrl+Alt+Home goes back to Windows and leaves it running.";
             for (text, font, color, area, format) in [
                 ("Winarny", 0, BRIGHT, [28, 20, 220, 36], DT_SINGLELINE),
-                (&*status, 2, tone, [28, 60, 404, 58], DT_WORDBREAK | DT_END_ELLIPSIS),
+                (&*status, 2, tone, STATUS, DT_WORDBREAK | DT_END_ELLIPSIS),
                 (hint, 2, DIM, [28, 250, 404, 42], DT_WORDBREAK),
             ] {
                 SelectObject(dc, self.fonts[font].into());
@@ -398,7 +415,24 @@ impl Launcher {
         };
         let tone = if off { DIM } else { BRIGHT };
         let font = self.fonts[if id == START { 1 } else { 2 }];
-        draw_box(item, fill, edge, tone, font, self.scale(12), self.scale(2));
+        let draw = |fill, edge, tone| draw_box(item, fill, edge, tone, font, self.scale(12), self.scale(2));
+        draw(fill, edge, tone);
+        let Some(done) = self
+            .progress
+            .filter(|_| id == START && matches!(self.state, State::Installing(_)))
+        else {
+            return;
+        };
+        // The part that is done is the same button in another color.
+        let (dc, area) = (item.hDC, item.rcItem);
+        let end = area.left + (f64::from(area.right - area.left) * done.share()) as i32;
+        // SAFETY: Windows gave the drawing context, which is left as it was.
+        unsafe {
+            let before = SaveDC(dc);
+            IntersectClipRect(dc, area.left, area.top, end, area.bottom);
+            draw(ACCENT_DOWN, ACCENT_DOWN, BRIGHT);
+            let _ = RestoreDC(dc, before);
+        }
     }
 }
 
@@ -585,6 +619,8 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
             folder: PathBuf::from(own).join("winarny"),
             checked: None,
             step: String::new(),
+            progress: None,
+            pace: Pace::default(),
             done: "",
             state: State::Idle,
             note: "Arch Linux with Hyprland, in a window of its own.",

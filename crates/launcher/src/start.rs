@@ -233,7 +233,11 @@ pub fn run(wsl: &Wsl, o: &Options) -> Result<i32> {
 
 /// What in a failed start's output says why.
 pub fn reason(log: &str) -> String {
-    let lines: Vec<_> = log.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<_> = log
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("% "))
+        .collect();
     // The cause is more telling than what it prevented.
     let telling = |l: &&&str| {
         let l = l.to_lowercase();

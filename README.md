@@ -10,7 +10,8 @@ Windows program.
 Open `winarny.exe` and press **Start desktop**. If WSL, Arch or programs in it
 are missing, the button says **Install** and the window lists what it will do.
 A first installation asks for a Linux user name and a password, and downloads
-about 500 MB.
+about 500 MB. It takes the fastest of Arch's servers, after trying each for a few
+seconds, and the button shows how far it is.
 
 Needs an NVIDIA graphics card with a current driver, and Windows 11.
 

@@ -2,9 +2,12 @@
 //! WSL, an Arch Linux of its own, and the programs in there. The user's other
 //! distros are left alone.
 
+use crate::progress::{Progress, Unit};
+use crate::servers;
 use crate::wsl::{RESTART, Wsl, cannot_run_linux, explain, version};
 use anyhow::{Context, Result, bail, ensure};
 use std::path::Path;
+use std::sync::Mutex;
 
 /// Older ones have a Linux without what locks the video decoder in.
 const OLDEST: (u32, u32, u32) = (2, 7, 0);
@@ -270,25 +273,43 @@ fn install(wsl: &Wsl, name: &str) -> Result<()> {
                 ensure!(out.fine, "updating WSL: {}", explain(&out.text));
             }
             Need::Arch => install_arch(wsl, name)?,
-            Need::Programs(_) | Need::User => furnish(wsl, name)?,
+            Need::Programs(_) => furnish(wsl, name, fastest(wsl))?,
+            Need::User => furnish(wsl, name, None)?,
         }
         before = Some(need);
     }
 }
 
+/// The fastest of Arch's servers, unless this is only a test.
+fn fastest(wsl: &Wsl) -> Option<&'static str> {
+    if !wsl.real {
+        return None;
+    }
+    say("Looking for the fastest server");
+    servers::fastest()
+}
+
 fn install_arch(wsl: &Wsl, name: &str) -> Result<()> {
-    say("Downloading Arch Linux");
     let default = distros(wsl)?.into_iter().next();
-    let args = ["--install", "archlinux", "--name", &wsl.distro, "--no-launch"];
-    let out = Wsl::run(wsl.command().args(args), b"", |l| println!("{l}"))?;
-    ensure!(out.fine, "{}", explain(&out.text));
+    let server = fastest(wsl);
+    say("Downloading Arch Linux");
+    let own = server.is_some_and(|server| {
+        let done = servers::install_image(wsl, server);
+        done.inspect_err(|e| println!("WSL has to do it: {e:#}")).is_ok()
+    });
+    if !own {
+        say("Downloading Arch Linux");
+        let args = ["--install", "archlinux", "--name", &wsl.distro, "--no-launch"];
+        let out = Wsl::run(wsl.command().args(args), b"", |l| println!("{l}"))?;
+        ensure!(out.fine, "{}", explain(&out.text));
+    }
     // The user's own choice stays, whatever WSL makes of a new one.
     if let Some(default) = default
         && distros(wsl)?.first() != Some(&default)
     {
         wsl.ask(&["--set-default", &default])?;
     }
-    furnish(wsl, name)?;
+    furnish(wsl, name, server)?;
     // It reads who the usual user is when it starts.
     wsl.ask(&["--terminate", &wsl.distro])?;
     Ok(())
@@ -317,10 +338,63 @@ fn user_name(windows: &str) -> String {
     }
 }
 
+/// Bytes, from what pacman says, such as "446.15 MiB".
+fn bytes(text: &str) -> Option<u64> {
+    let (number, unit) = text.trim().split_once(' ')?;
+    let unit = match unit {
+        "B" => 0,
+        "KiB" => 10,
+        "MiB" => 20,
+        "GiB" => 30,
+        _ => return None,
+    };
+    Some((number.parse::<f64>().ok()? * f64::from(1u32 << unit)) as u64)
+}
+
+/// Follows what pacman says while it installs.
+#[derive(Default)]
+struct Pacman {
+    /// How much it loads, while it does.
+    loading: Option<u64>,
+    packages: u64,
+    installed: u64,
+}
+
+impl Pacman {
+    /// What a line means: a new step, and how far that is.
+    fn hear(&mut self, line: &str) -> (Option<String>, Option<Progress>) {
+        if let Some(got) = line.strip_prefix("@got ") {
+            let progress = |total| Progress::new(Unit::Bytes, got.trim().parse().ok()?, total);
+            return (None, self.loading.and_then(progress));
+        }
+        if let Some((n, _)) = line.strip_prefix("Package (").and_then(|l| l.split_once(')')) {
+            self.packages = n.parse().unwrap_or(0);
+            self.installed = 0;
+        } else if line.starts_with("Total Download Size") {
+            self.loading = line.split_once(':').and_then(|(_, size)| bytes(size));
+            return (Some("Downloading the desktop".into()), None);
+        } else if line.starts_with("checking keyring") {
+            self.loading = None;
+            return (Some("Checking the packages".into()), None);
+        }
+        for (what, step) in [("installing ", "Installing"), ("upgrading ", "Updating")] {
+            // "installing firefox..."
+            if let Some(name) = line.strip_prefix(what).and_then(|l| l.strip_suffix("...")) {
+                self.loading = None;
+                self.installed += 1;
+                let progress = Progress::new(Unit::Packages, self.installed, self.packages);
+                return (Some(format!("{step} {name}")), progress);
+            }
+        }
+        (None, None)
+    }
+}
+
 /// Puts the programs and the user into the distro. Does no harm if they are
 /// there already.
-fn furnish(wsl: &Wsl, name: &str) -> Result<()> {
+fn furnish(wsl: &Wsl, name: &str, server: Option<&str>) -> Result<()> {
     say("Installing the desktop. This takes a few minutes.");
+    let server = server.unwrap_or_default();
     let script = format!(
         "set -e
 export LC_ALL=C.UTF-8 # what it says is read below
@@ -330,11 +404,27 @@ if ! pacman-key --list-keys > /dev/null 2>&1; then
     pacman-key --populate < /dev/null
 fi
 if [ -n \"$(pacman -T {PROGRAMS})\" ]; then
+    # The fastest server goes first, unless the user chose others.
+    list=/etc/pacman.d/mirrorlist
+    if [ -n \"{server}\" ] && ! grep '^ *Server' $list | grep -qv '\\.mirror\\.pkgbuild\\.com/'; then
+        {{ grep '//{server}/' $list; grep -v '//{server}/' $list; }} > $list.new && mv $list.new $list
+    fi
+    # Says how much is loaded, until this script ends.
+    size() {{ du -sb /var/cache/pacman/pkg 2> /dev/null | cut -f1; }}
+    had=$(size)
+    while kill -0 $$ 2> /dev/null; do
+        echo \"@got $(($(size) - had))\"
+        sleep 1
+    done < /dev/null &
+    watch=$!
+    trap 'kill $watch 2> /dev/null' EXIT
     # Arch only works if all of it is of the same age. So this adds what is
     # missing at the age of the rest, and updates all only if that is gone
     # from the servers, or on a new Arch.
     add='--noconfirm --needed --noprogressbar {PROGRAMS}'
     [ -e /var/lib/pacman/sync/extra.db ] && pacman -S $add < /dev/null || pacman -Syu $add < /dev/null
+    kill $watch
+    trap - EXIT
 fi
 echo '> Finishing'
 if ! getent passwd 1000 > /dev/null; then
@@ -346,17 +436,15 @@ fi
 usermod --append --groups input,render,video \"$(getent passwd 1000 | cut -d: -f1)\"
 "
     );
+    let pacman = Mutex::new(Pacman::default());
     wsl.script(&script, |line| {
-        println!("{line}");
-        // "installing firefox..." says best how far it is.
-        if let Some(what) = line.strip_prefix("installing ") {
-            say(&format!("Installing {}", what.trim_end_matches('.')));
-        } else if line.starts_with("Total Download Size") {
-            say(&format!(
-                "Downloading the desktop ({})",
-                line.rsplit(':').next().unwrap_or("").trim()
-            ));
+        if !line.starts_with("@got ") {
+            println!("{line}");
         }
+        let mut pacman = pacman.lock().unwrap_or_else(|e| e.into_inner());
+        let (step, progress) = pacman.hear(line);
+        step.iter().for_each(|s| say(s));
+        progress.into_iter().for_each(Progress::tell);
     })
     .context("installing the desktop")?;
     say("Setting up the language");
@@ -514,6 +602,26 @@ mod tests {
             Check::Needs(vec![Need::Wsl])
         );
         assert!(matches!(diagnose(&failed("disk not found"), name), Check::Cannot(_)));
+    }
+
+    #[test]
+    fn pacman_is_understood() {
+        let mut p = Pacman::default();
+        assert_eq!(p.hear("@got 5"), (None, None));
+        p.hear("Package (2)       Old Version  New Version  Net Change  Download Size");
+        let (step, _) = p.hear("Total Download Size:    446.15 MiB");
+        assert_eq!(step.as_deref(), Some("Downloading the desktop"));
+        let half = Progress::new(Unit::Bytes, 1 << 20, 467_822_182);
+        assert_eq!(p.hear("@got 1048576"), (None, half));
+        assert_eq!(p.hear("Total Installed Size:  1698.42 MiB"), (None, None));
+        p.hear("checking keyring...");
+        assert_eq!(p.hear("@got 1048576"), (None, None), "it comes late");
+        p.hear("upgrading mesa...");
+        let (step, progress) = p.hear("installing firefox...");
+        assert_eq!(step.as_deref(), Some("Installing firefox"));
+        assert_eq!(progress, Progress::new(Unit::Packages, 2, 2));
+        assert_eq!(bytes("312.25 KiB"), Some(319_744));
+        assert_eq!(bytes("much"), None);
     }
 
     #[test]
