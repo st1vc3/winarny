@@ -1,0 +1,13 @@
+[package]
+name = "winarny-video"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Decodes video on the GPU for programs that may not use it themselves"
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+winarny-sys = { path = "../sys" }
