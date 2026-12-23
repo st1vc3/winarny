@@ -1,0 +1,19 @@
+[package]
+name = "winarny-driver"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "A VA-API driver without a GPU: it asks winarny-video"
+
+[lib]
+name = "winarny_drv_video"
+crate-type = ["cdylib"]
+test = false
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+winarny-sys = { path = "../sys" }
+winarny-video = { path = "../video" }
