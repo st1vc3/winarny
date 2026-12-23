@@ -1,0 +1,18 @@
+[package]
+name = "winarny-for-programs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Loaded into the programs of the desktop so that they use the GPU"
+
+[lib]
+name = "winarny_for_programs"
+crate-type = ["cdylib"]
+test = false
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+winarny-sys = { path = "../sys" }
