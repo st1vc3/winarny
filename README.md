@@ -13,6 +13,11 @@ downloaded it from here and want to run it, choose **More info** and then **Run 
 
 ![The Linux desktop with Firefox, a terminal and the file manager](docs/desktop.png)
 
+A video plays in Firefox while more windows open. This recording shows 15 pictures a
+second; the desktop itself ran at 60 here, and can do up to 240.
+
+![A video playing in Firefox while a terminal, the file manager and the program starter open](docs/demo.webp)
+
 ## Use
 
 <img src="docs/launcher.png" width="460" alt="The launcher, with its Start desktop button">
@@ -162,7 +167,7 @@ because PowerShell doesn't wait for a program without a console.
 | `crates/sys` | Definitions generated from C headers |
 | `linux` | Settings for Hyprland and the status bar, and the video tests |
 | `bin` | Tests of the running desktop |
-| `docs` | The pictures in this file |
+| `docs` | The pictures and the recording in this file |
 
 ## Build
 
