@@ -2,6 +2,10 @@
 // used if you have your own in ~/.config/waybar.
 {
     "include": ["/etc/xdg/waybar/config.jsonc"],
+    // The standard ones are for Sway.
+    "modules-left": ["hyprland/workspaces"],
+    "modules-center": ["hyprland/window"],
+    "hyprland/window": { "max-length": 80 },
     // Without "mpd", a music player that isn't installed.
     "modules-right": [
         "idle_inhibitor",
@@ -13,7 +17,6 @@
         "temperature",
         "backlight",
         "keyboard-state",
-        "sway/language",
         "battery",
         "battery#bat2",
         "clock",

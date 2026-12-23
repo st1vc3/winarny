@@ -15,6 +15,8 @@ local function best_scale()
     return 1
 end
 hl.monitor({ output = "winarny", mode = mode, position = "0x0", scale = best_scale() })
+-- Or the screen that Hyprland has at first, which nobody sees, takes the 1.
+hl.workspace_rule({ workspace = "1", monitor = "winarny", default = true })
 hl.env("XCURSOR_SIZE", "24")
 -- Programs get their own helper for the GPU, in place of Hyprland's.
 hl.env("LD_PRELOAD", os.getenv("WINARNY_PRELOAD") or "")

@@ -26,6 +26,8 @@ Needs an NVIDIA graphics card with a current driver, and Windows 11.
 | Win+arrows | Go to another window |
 | Win+1 … 0 | Go to a workspace; with Shift, move the window there |
 
+- **Status bar:** click a workspace's number to go there. It lists those that have
+  windows, and the one you are on.
 - **Held keys** repeat as set in Windows, not in Hyprland, whose `repeat_rate`
   is 0 on purpose: over remote control a key's release can come late or never,
   and Linux would go on repeating it. Shortcuts with the Windows key happen once,
@@ -133,7 +135,7 @@ because PowerShell doesn't wait for a program without a console.
 | `crates/driver` | The VA-API driver that passes Firefox's video to it |
 | `crates/for-hyprland`, `crates/for-programs` | Loaded into Hyprland and its programs so that they use WSL's GPU |
 | `crates/sys` | Definitions generated from C headers |
-| `linux` | Hyprland's settings, and the video tests |
+| `linux` | Settings for Hyprland and the status bar, and the video tests |
 | `bin` | Tests of the running desktop |
 
 ## Build
