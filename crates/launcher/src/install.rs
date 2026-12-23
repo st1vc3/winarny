@@ -179,7 +179,7 @@ fn try_remove(wsl: &Wsl, name: &str) -> Result<bool> {
         // A program can't delete itself while it runs, so this waits for
         // the end. The path goes in a variable, which needs no quoting.
         Command::new("cmd.exe")
-            .raw_arg(r#"/d /c "ping -n 3 127.0.0.1 >nul & del "%WINARNY%\winarny.exe" & rmdir "%WINARNY%"""#)
+            .raw_arg(r#"/d /c "ping -n 3 127.0.0.1 >nul & del "%WINARNY%\winarny.exe" "%WINARNY%\winarny.exe.old" & rmdir "%WINARNY%"""#)
             .env("WINARNY", from.program.parent().context("no folder")?)
             .current_dir(std::env::temp_dir())
             .creation_flags(NO_CONSOLE)

@@ -14,10 +14,18 @@ use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHas
 const SERVERS: [&str; 2] = ["fastly.mirror.pkgbuild.com", "geo.mirror.pkgbuild.com"];
 const IMAGE: &str = "wsl/latest/archlinux.wsl";
 
-fn curl(args: &[&str]) -> Command {
+pub fn curl(args: &[&str]) -> Command {
     let system = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into());
     let mut c = Command::new(PathBuf::from(system).join(r"System32\curl.exe"));
-    c.args(["--silent", "--location", "--connect-timeout", "5"]).args(args);
+    c.args([
+        "--silent",
+        "--location",
+        "--proto-redir",
+        "=https",
+        "--connect-timeout",
+        "5",
+    ]);
+    c.args(args);
     c.stdin(Stdio::null()).creation_flags(NO_CONSOLE);
     c
 }
@@ -55,7 +63,7 @@ pub fn fastest() -> Option<&'static str> {
     speeds.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, server)| server)
 }
 
-fn sha256(file: &Path) -> Result<String> {
+pub fn sha256(file: &Path) -> Result<String> {
     let (data, mut hash) = (std::fs::read(file)?, [0; 32]);
     // SAFETY: reads and fills the slices that it is given.
     unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &data, &mut hash) }.ok()?;
@@ -98,7 +106,8 @@ pub fn install_image(wsl: &Wsl, server: &str) -> Result<()> {
     done
 }
 
-fn load(url: &str, file: &Path, size: u64) -> Result<()> {
+/// Loads a file, and tells how far it is.
+pub fn load(url: &str, file: &Path, size: u64) -> Result<()> {
     let _ = std::fs::remove_file(file);
     let slow = ["--fail", "--speed-limit", "10000", "--speed-time", "30", "--output"];
     let mut child = curl(&slow).arg(file).arg(url).stdout(Stdio::null()).spawn()?;

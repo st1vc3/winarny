@@ -19,6 +19,12 @@ update can't be undone with a button. If something no longer works after one, th
 packages from before may still be in `/var/cache/pacman/pkg`, and `pacman -U`
 installs them again.
 
+**A newer Winarny:** the launcher asks GitHub for one each time it opens, and then shows
+a button that downloads it, compares its checksum with the one on GitHub, replaces the
+program and opens it again. Without a connection it just doesn't ask. To turn this off,
+change `updates=true` to `updates=false` in `%LOCALAPPDATA%\winarny\settings.txt`, or
+write that line into a new file there.
+
 Needs an NVIDIA graphics card with a current driver, and Windows 11.
 
 | Keys | |
@@ -76,8 +82,8 @@ Windows account, as `wsl -u root` needs no password.
 
 Pressing **Install** or **Start desktop** also puts Winarny in the Start menu, for
 your Windows user only. The entry opens a copy in `%LOCALAPPDATA%\Programs\Winarny`,
-so the downloaded file can go. To update, open a newer `winarny.exe` and press the
-button there: it replaces the copy.
+so the downloaded file can go. If you open a newer `winarny.exe` from elsewhere and press
+the button there, it replaces the copy.
 
 To remove it, choose **Uninstall** under *Settings > Apps > Installed apps*, or run
 `.\winarny.exe uninstall`. It asks whether to delete `winarny-arch` too, **with all
@@ -105,6 +111,7 @@ It counts for all WSL distros together, and from the next start of WSL.
 .\winarny.exe check                              # what is missing
 .\winarny.exe setup                              # install it, without a password for sudo
 .\winarny.exe update                             # update all of Linux
+.\winarny.exe upgrade | Out-Host                 # replace winarny.exe with the newest one
 .\run-desktop.ps1 -Fullscreen -Run "firefox"    # start, and wait for the end
 ```
 
@@ -170,6 +177,7 @@ More tests, for a machine with the GPU:
 wsl -d winarny-arch bash linux/video/test.sh      # compares with CPU decoding
 wsl -d winarny-arch bash linux/video/attack.sh    # tries to break the decoder
 .\bin\launcher-test.ps1
+.\bin\upgrade-test.ps1                          # a newer Winarny, from a made-up server
 .\bin\install-test.ps1                           # Start menu and uninstalling, with a made-up user
 wsl -d winarny-arch bash bin/clips.sh             # the clips for the next tests, once
 .\bin\browser-test.ps1 'support,v1080' -Seconds 36

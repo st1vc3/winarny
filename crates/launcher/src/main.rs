@@ -3,6 +3,7 @@
 //! program does each of these when it is told to, in a process of its own:
 //!   winarny setup    installs what is missing
 //!   winarny update   updates all of Linux
+//!   winarny upgrade  replaces itself with the newest release
 //!   winarny start    runs the desktop
 //!   winarny show     is the window that shows the desktop
 //!   winarny uninstall removes it again
@@ -19,6 +20,8 @@ mod servers;
 mod setup;
 #[cfg(windows)]
 mod start;
+#[cfg(windows)]
+mod upgrade;
 #[cfg(windows)]
 mod window;
 #[cfg(windows)]
@@ -38,7 +41,7 @@ fn main() {
 #[cfg(windows)]
 mod app {
     use crate::wsl::Wsl;
-    use crate::{install, setup, start, window};
+    use crate::{install, setup, start, upgrade, window};
     use clap::{Parser, Subcommand};
     use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE};
 
@@ -51,7 +54,7 @@ mod app {
     );
 
     #[derive(Parser)]
-    #[command(name = "winarny")]
+    #[command(name = "winarny", version)]
     struct Args {
         #[command(subcommand)]
         what: Option<What>,
@@ -64,6 +67,15 @@ mod app {
         /// For tests: another name in the Start menu, or none for no entry.
         #[arg(long, global = true, hide = true, default_value = "Winarny")]
         entry: String,
+        /// For tests: a server in place of GitHub.
+        #[arg(long, global = true, hide = true)]
+        releases: Option<String>,
+        /// For tests: the version this takes itself for.
+        #[arg(long, global = true, hide = true)]
+        own_version: Option<String>,
+        /// Says that this was just upgraded.
+        #[arg(long, hide = true)]
+        upgraded: bool,
     }
 
     #[derive(Subcommand)]
@@ -77,6 +89,8 @@ mod app {
         },
         /// Update Arch and all programs in it.
         Update,
+        /// Replace this program with the newest Winarny.
+        Upgrade,
         /// Say what is missing.
         Check,
         /// Run the desktop.
@@ -145,8 +159,9 @@ mod app {
         }
         let args = Args::parse();
         let wsl = Wsl::new(args.distro, args.wsl);
+        let releases = upgrade::Releases::new(args.releases, args.own_version.as_deref());
         match args.what {
-            None => match window::main(wsl, args.entry) {
+            None => match window::main(wsl, args.entry, releases, args.upgraded) {
                 Ok(()) => 0,
                 Err(e) => {
                     window::complain(&format!("{e:#}"));
@@ -155,6 +170,7 @@ mod app {
             },
             Some(What::Start(options)) => result(start::run(&wsl, &options)),
             Some(What::Setup { account }) => result(set_up(&wsl, account)),
+            Some(What::Upgrade) => result(releases.upgrade().map(|()| 0)),
             Some(What::Update) => result(update(&wsl)),
             Some(What::Check) => {
                 match setup::check(&wsl) {

@@ -5,6 +5,7 @@ mod account;
 use crate::progress::{Pace, Progress, read};
 use crate::setup::{Account, Check, Need, check, suggested_name};
 use crate::start::{NEEDS_SETUP, reason};
+use crate::upgrade::{Release, Releases, clean_up};
 use crate::wsl::{NO_CONSOLE, Wsl};
 use anyhow::{Context, Result};
 use std::cell::RefCell;
@@ -36,6 +37,9 @@ const MICROPHONE: usize = 12;
 const LICENSES: usize = 20;
 const ACCOUNT: usize = 21;
 const UPDATE: usize = 22;
+const UPGRADE: usize = 23;
+/// How much the window grows for that button.
+const MORE: i32 = 52;
 /// Where it says what goes on.
 const STATUS: [i32; 4] = [28, 60, 404, 58];
 
@@ -69,6 +73,14 @@ struct Launcher {
     microphone: HWND,
     account: HWND,
     update: HWND,
+    /// Only there once a newer Winarny is found.
+    upgrade: HWND,
+    releases: Releases,
+    /// What a look for a newer one will find.
+    newer: Option<Receiver<Release>>,
+    /// Whether what runs replaces this program, and whether it has.
+    upgrading: bool,
+    upgraded: bool,
     wsl: Wsl,
     /// The name in the Start menu; empty for none.
     entry: String,
@@ -87,6 +99,8 @@ struct Launcher {
     full: bool,
     fox: bool,
     mic: bool,
+    /// Whether to look for a newer one.
+    seek: bool,
     fonts: [HFONT; 3], // title, button, text
 }
 
@@ -212,6 +226,50 @@ impl Launcher {
         self.refresh();
     }
 
+    /// Looks for a newer Winarny. Without the internet there is just none.
+    fn seek(&mut self) {
+        let (releases, (tell, newer)) = (self.releases.clone(), channel());
+        std::thread::spawn(move || {
+            if let Ok(Some(release)) = releases.newer() {
+                let _ = tell.send(release);
+            }
+        });
+        self.newer = Some(newer);
+    }
+
+    /// Makes room for the button that gets it.
+    fn offer(&self, release: &Release) {
+        let text = format!("Winarny {} is available. Update now", release.name());
+        // SAFETY: our own windows.
+        unsafe {
+            let _ = SetWindowTextW(self.upgrade, &HSTRING::from(text));
+            let mut area = RECT::default();
+            if GetWindowRect(self.window, &mut area).is_ok() {
+                let (width, height) = (area.right - area.left, area.bottom - area.top + self.scale(MORE));
+                let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+                let _ = SetWindowPos(self.window, None, 0, 0, width, height, keep);
+            }
+            let _ = ShowWindow(self.upgrade, SW_SHOWNA);
+        }
+    }
+
+    fn press_upgrade(&mut self) {
+        if self.busy() {
+            return;
+        }
+        self.step.clear();
+        self.progress = None;
+        (self.doing, self.done, self.upgrading) = ("Updating", None, true);
+        let mut args = vec!["upgrade".to_owned()];
+        args.extend(self.releases.args(true));
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        self.state = match self.spawn(&args, None) {
+            Ok(child) => State::Installing(child),
+            Err(e) => State::Failed(format!("{e:#}")),
+        };
+        self.refresh();
+    }
+
     fn press_update(&mut self) {
         if self.busy() {
             return;
@@ -242,8 +300,8 @@ impl Launcher {
         // Not worth a message if it can't be kept.
         let _ = std::fs::create_dir_all(&self.folder);
         let kept = format!(
-            "fullscreen={}\nfirefox={}\nmicrophone={}\n",
-            self.full, self.fox, self.mic
+            "fullscreen={}\nfirefox={}\nmicrophone={}\nupdates={}\n",
+            self.full, self.fox, self.mic, self.seek
         );
         let _ = std::fs::write(self.settings(), kept);
         self.refresh();
@@ -265,11 +323,21 @@ impl Launcher {
                 self.refresh();
             }
         }
+        if let Some(release) = self.newer.as_ref().and_then(|n| n.try_recv().ok()) {
+            self.newer = None;
+            self.offer(&release);
+        }
         let installing = matches!(self.state, State::Installing(_));
         let (State::Installing(child) | State::Starting(child) | State::Running(child)) = &mut self.state else {
             return None;
         };
         if let Some(status) = child.try_wait().ok().flatten() {
+            if std::mem::take(&mut self.upgrading) && status.success() {
+                self.upgraded = true;
+                // The new one opens when this is closed.
+                // SAFETY: our own window.
+                let _ = unsafe { PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            }
             self.state = if status.success() {
                 self.note = match (installing, self.done) {
                     (true, Some(done)) => done.into(),
@@ -345,7 +413,7 @@ impl Launcher {
             let text = format!("Microphone: {}", on(self.mic));
             let _ = SetWindowTextW(self.microphone, &HSTRING::from(text));
             let free = !self.busy();
-            for button in [self.start, self.fullscreen, self.microphone, self.firefox] {
+            for button in [self.start, self.fullscreen, self.microphone, self.firefox, self.upgrade] {
                 let _ = EnableWindow(button, free);
                 let _ = InvalidateRect(Some(button), None, true);
             }
@@ -428,6 +496,7 @@ impl Launcher {
             FULLSCREEN => self.full,
             FIREFOX => self.fox,
             MICROPHONE => self.mic,
+            UPGRADE => true,
             _ => false,
         };
         let fill = match (id, off, down) {
@@ -517,6 +586,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         WM_COMMAND => {
             match w.0 & 0xffff {
                 button @ (START | ACCOUNT) => press(window, button),
+                UPGRADE => _ = with(Launcher::press_upgrade),
                 UPDATE => _ = with(Launcher::press_update),
                 LICENSES => _ = with(|l| l.show_licenses()),
                 which @ (FULLSCREEN | FIREFOX | MICROPHONE) => _ = with(|l| l.toggle(which)),
@@ -554,7 +624,9 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-pub fn main(wsl: Wsl, entry: String) -> Result<()> {
+pub fn main(wsl: Wsl, entry: String, releases: Releases, upgraded: bool) -> Result<()> {
+    // Its path from before an upgrade, which gives the old one another.
+    let own = std::env::current_exe()?;
     // SAFETY: Win32 calls whose arguments live across them; the window
     // procedure is a plain function.
     unsafe {
@@ -565,7 +637,8 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
             return Ok(());
         }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
-        let own = std::env::var_os("LOCALAPPDATA").context("no folder for settings")?;
+        clean_up();
+        let local = std::env::var_os("LOCALAPPDATA").context("no folder for settings")?;
         let module: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
             lpfnWndProc: Some(on_message),
@@ -645,9 +718,14 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
             firefox: button(FIREFOX, [304, 196, 128, 40])?,
             update: button(UPDATE, [156, 24, 100, 28])?,
             account: button(ACCOUNT, [264, 24, 80, 28])?,
+            upgrade: button(UPGRADE, [28, 304, 404, 40])?,
+            releases,
+            newer: None,
+            upgrading: false,
+            upgraded: false,
             wsl,
             entry,
-            folder: PathBuf::from(own).join("winarny"),
+            folder: PathBuf::from(local).join("winarny"),
             checked: None,
             step: String::new(),
             progress: None,
@@ -655,10 +733,15 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
             done: None,
             doing: "",
             state: State::Idle,
-            note: "Arch Linux with Hyprland, in a window of its own.".into(),
+            note: if upgraded {
+                format!("Winarny was updated. This is {}.", env!("CARGO_PKG_VERSION"))
+            } else {
+                "Arch Linux with Hyprland, in a window of its own.".into()
+            },
             full: true,
             fox: false,
             mic: true,
+            seek: true,
             fonts: [font(24, 600), font(18, 600), font(14, 400)],
         };
         SetWindowTextW(launcher.account, w!("Account"))?;
@@ -668,6 +751,11 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
             launcher.full = !kept.contains("fullscreen=false");
             launcher.fox = kept.contains("firefox=true");
             launcher.mic = !kept.contains("microphone=false");
+            launcher.seek = !kept.contains("updates=false");
+        }
+        let _ = ShowWindow(launcher.upgrade, SW_HIDE);
+        if launcher.seek {
+            launcher.seek();
         }
         launcher.check();
         launcher.refresh();
@@ -683,6 +771,16 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
                 DispatchMessageW(&message);
             }
         }
+    }
+    // Only now, as a second launcher would show this one's window instead.
+    if let Some(l) = LAUNCHER.take().filter(|l| l.upgraded) {
+        let mut new = Command::new(own);
+        new.args(["--upgraded", "--distro", &l.wsl.distro, &format!("--entry={}", l.entry)]);
+        new.args(l.releases.args(false));
+        if !l.wsl.real {
+            new.arg("--wsl").arg(&l.wsl.exe);
+        }
+        new.spawn().context("starting the new Winarny")?;
     }
     Ok(())
 }
