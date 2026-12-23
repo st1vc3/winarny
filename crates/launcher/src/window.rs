@@ -763,6 +763,14 @@ pub fn main(wsl: Wsl, entry: String, releases: Releases, upgraded: bool) -> Resu
         LAUNCHER.set(Some(launcher));
         SetTimer(Some(window), 1, 150, None);
         let _ = ShowWindow(window, SW_SHOWNORMAL);
+        if upgraded {
+            // Windows went on to another program when the old one closed, and
+            // would leave this behind it. Topmost for a moment puts it in front.
+            for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                let _ = SetWindowPos(window, Some(place), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            }
+            let _ = SetForegroundWindow(window);
+        }
         let _ = SetFocus(Some(start));
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
