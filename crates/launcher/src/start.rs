@@ -39,8 +39,9 @@ pub struct Options {
     /// Megabits per second.
     #[arg(long, default_value_t = 200)]
     bitrate: u32,
-    /// The keyboard's xkb layout.
-    #[arg(long, default_value = "us")]
+    /// Linux' own name for a keyboard layout, such as `de`. Follows Windows
+    /// if not given.
+    #[arg(long, default_value = "windows")]
     layout: String,
     /// Which GPU, by a part of its name.
     #[arg(long, default_value = "NVIDIA")]

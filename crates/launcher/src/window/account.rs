@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::setup::Account;
+use winarny_proto::layouts;
 use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETSEL};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyboardLayout};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyboardLayoutNameW};
 
 const CLASS: PCWSTR = w!("winarny-account");
 const OK: usize = 1; // what Enter sends
@@ -118,12 +119,13 @@ impl Dialog {
                 write(label, 2, BRIGHT, [28, y - 22, WIDTH, 20], DT_SINGLELINE);
                 FillRect(dc, &self.area([28, y, WIDTH, 34]), self.raised);
             }
-            // The Linux desktop always has the keys of a US keyboard.
-            let foreign = GetKeyboardLayout(0).0 as usize >> 16 & 0xffff != 0x0409;
+            let mut layout = [0; 9];
+            let _ = GetKeyboardLayoutNameW(&mut layout);
+            let foreign = layouts::number(&layout).and_then(layouts::known).is_none();
             if !self.wrong.is_empty() {
                 write(self.wrong, 2, WRONG, [28, below, WIDTH, 42], DT_WORDBREAK);
             } else if foreign {
-                let keys = "The Linux desktop has a US keyboard, where some signs are on other keys than here. Letters and digits are safest.";
+                let keys = "Linux doesn't have this keyboard layout and uses a similar one, where signs may be on other keys. Letters and digits are safest.";
                 write(keys, 2, DIM, [28, below, WIDTH, 42], DT_WORDBREAK);
             }
             let _ = EndPaint(self.window, &paint);

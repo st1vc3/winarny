@@ -6,9 +6,9 @@
 use crate::keys::linux_code;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use winarny_proto::Message;
+use winarny_proto::{Message, layouts};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayoutNameW, ReleaseCapture, SetCapture, VK_Q};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 struct Input {
@@ -17,6 +17,8 @@ struct Input {
     view: (u32, u32),
     keys: BTreeSet<u16>,
     buttons: BTreeSet<u8>,
+    /// The keyboard layout that Linux was told of.
+    layout: u32,
     out: Vec<Message>,
 }
 
@@ -35,7 +37,6 @@ const LEFT_SHIFT: u16 = 42;
 const RIGHT_SHIFT: u16 = 54;
 const LEFT_WIN: u16 = 125;
 const RIGHT_WIN: u16 = 126;
-const Q: u16 = 16;
 /// Keys that do nothing more when they repeat: the above, and the locks.
 const NEVER_REPEAT: [u16; 11] = [
     LEFT_CTRL,
@@ -53,14 +54,17 @@ const NEVER_REPEAT: [u16; 11] = [
 
 /// Starts collecting input for a picture of size `stream` shown at `view`.
 pub fn start(window: HWND, stream: (u32, u32), view: (u32, u32)) -> windows::core::Result<()> {
-    INPUT.set(Some(Input {
+    let mut input = Input {
         window,
         stream,
         view,
         keys: BTreeSet::new(),
         buttons: BTreeSet::new(),
+        layout: 0,
         out: Vec::new(),
-    }));
+    };
+    input.follow_layout();
+    INPUT.set(Some(input));
     // SAFETY: the procedure is a plain function; the hook lasts as long as
     // this thread, which is the one that handles the window's messages.
     unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), None, 0) }?;
@@ -73,6 +77,23 @@ pub fn take() -> Vec<Message> {
 }
 
 impl Input {
+    /// Tells Linux the layout that Windows has for this window now.
+    fn follow_layout(&mut self) {
+        let mut name = [0; 9];
+        // SAFETY: the buffer has the size that Windows wants.
+        let found = unsafe { GetKeyboardLayoutNameW(&mut name) };
+        if let (Ok(()), Some(layout)) = (found, layouts::number(&name)) {
+            self.set_layout(layout);
+        }
+    }
+
+    fn set_layout(&mut self, windows: u32) {
+        if self.layout != windows {
+            self.layout = windows;
+            self.out.push(Message::Layout { windows });
+        }
+    }
+
     fn release_all(&mut self) {
         for code in std::mem::take(&mut self.keys) {
             self.out.push(Message::Key { code, down: false });
@@ -83,7 +104,8 @@ impl Input {
     }
 
     /// Whether the key is the desktop's, and not to be seen by Windows.
-    fn key(&mut self, scan: u32, extended: bool, down: bool) -> bool {
+    /// `letter` is what Windows calls it, which depends on the layout.
+    fn key(&mut self, scan: u32, extended: bool, letter: u32, down: bool) -> bool {
         let Some(code) = linux_code(scan, extended) else {
             return false;
         };
@@ -97,7 +119,7 @@ impl Input {
         }
         let held = |a, b| self.keys.contains(&a) || self.keys.contains(&b);
         let leave = code == HOME && held(LEFT_CTRL, RIGHT_CTRL) && held(LEFT_ALT, RIGHT_ALT);
-        let close = code == Q && held(LEFT_WIN, RIGHT_WIN) && held(LEFT_SHIFT, RIGHT_SHIFT);
+        let close = letter == u32::from(VK_Q.0) && held(LEFT_WIN, RIGHT_WIN) && held(LEFT_SHIFT, RIGHT_SHIFT);
         if leave || close {
             self.release_all();
             // SAFETY: posts to our own window, which acts on it later.
@@ -168,6 +190,7 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             input.key(
                 key.scanCode,
                 key.flags.contains(LLKHF_EXTENDED),
+                key.vkCode,
                 !key.flags.contains(LLKHF_UP),
             )
         });
@@ -221,6 +244,11 @@ pub fn on_message(message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
                 y: 0,
             }),
             WM_KILLFOCUS => input.release_all(),
+            // Windows has to see these too.
+            WM_INPUTLANGCHANGE | WM_SETFOCUS => {
+                input.follow_layout();
+                return None;
+            }
             // The desktop draws its own pointer. SAFETY: hides ours.
             WM_SETCURSOR if l.0 as u16 == HTCLIENT as u16 => unsafe {
                 SetCursor(None);
@@ -240,7 +268,12 @@ pub fn on_message(message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
 
 /// Presses and lets go of keys as if typed here, for tests: `+` holds keys
 /// together and `_` is a space. `click` and `wheel` are the mouse's, and
+/// `layout=00000407` acts as if Windows had changed to that layout.
 pub fn demo(keys: &str) {
+    if let Some(id) = keys.strip_prefix("layout=") {
+        let id = u32::from_str_radix(id, 16).expect("a layout has a hexadecimal number");
+        return INPUT.with_borrow_mut(|input| input.as_mut().expect("input was started").set_layout(id));
+    }
     let mouse: &[Message] = match keys {
         "click" => &[true, false].map(|down| Message::Button { button: 0, down }),
         "wheel" => &[Message::Wheel { x: 0, y: 120 }],
@@ -264,6 +297,10 @@ fn demo_keys(keys: &str) {
         "super" => (0x5b, true),
         "shift" => (0x2a, false),
         "ctrl" => (0x1d, false),
+        "altgr" => (0x38, true),
+        "less" => (0x56, false), // by the left Shift, on ISO keyboards
+        "hash" => (0x2b, false),
+        "grave" => (0x29, false),
         "enter" => (0x1c, false),
         "_" => (0x39, false),
         _ => ROWS
@@ -275,10 +312,10 @@ fn demo_keys(keys: &str) {
     INPUT.with_borrow_mut(|input| {
         let input = input.as_mut().expect("input was started");
         for &(scan, extended) in &held {
-            input.key(scan, extended, true);
+            input.key(scan, extended, 0, true);
         }
         for &(scan, extended) in held.iter().rev() {
-            input.key(scan, extended, false);
+            input.key(scan, extended, 0, false);
         }
     });
 }

@@ -59,7 +59,8 @@ for _, direction in ipairs({ "left", "right", "up", "down" }) do
     hl.bind(super .. " + " .. direction, hl.dsp.focus({ direction = direction }))
 end
 for i = 1, 10 do
-    local key = i % 10
+    -- By its place, as not every layout has digits there without Shift.
+    local key = "code:" .. (i + 9)
     hl.bind(super .. " + " .. key, hl.dsp.focus({ workspace = i }))
     hl.bind(super .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = i }))
 end

@@ -33,6 +33,10 @@ Needs an NVIDIA graphics card with a current driver, and Windows 11.
 - **Ctrl+scroll** zooms one step for each notch of the wheel. The small movements
   of a trackpad or fine wheel are collected until they make a notch. Without
   Ctrl they scroll as they come.
+- **Keyboard layout:** that of Windows. The desktop gets every key, so switch in the
+  taskbar, or with the Windows keys after Ctrl+Alt+Home, and Linux follows. A
+  layout that Linux doesn't have becomes the usual one of its language. To choose
+  one yourself, use Linux' name for it: `.\run-desktop.ps1 -Fullscreen -Layout de`.
 - **Clipboard:** text, images and files, both ways, while the desktop is in
   front.
 - **Sound:** Linux plays through Windows.
@@ -56,10 +60,8 @@ Linux asks for the password when you use `sudo`, for example to install a progra
 launcher sets a new password, also if you forgot the old one, or if your Linux
 is from before Winarny asked for one. It doesn't change the user's name.
 
-The Linux desktop has a US keyboard, whatever Windows uses. So a password is safest
-with letters and digits that are on the same keys there. Winarny doesn't keep it. It
-doesn't protect Linux from others who use your Windows account, as `wsl -u root`
-needs no password.
+Winarny doesn't keep the password. It doesn't protect Linux from others who use your
+Windows account, as `wsl -u root` needs no password.
 
 ### Start menu and uninstalling
 

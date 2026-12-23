@@ -70,8 +70,8 @@ mod linux {
         /// Offer the host's microphone to the desktop's programs.
         #[arg(long, requires = "desktop")]
         microphone: bool,
-        /// The keyboard's xkb layout.
-        #[arg(long, default_value = "us")]
+        /// The keyboard's xkb layout, or `windows` for the one the host has.
+        #[arg(long, default_value = "windows")]
         layout: String,
         #[arg(long, default_value_t = 3840, value_parser = clap::value_parser!(u32).range(256..=4096))]
         width: u32,

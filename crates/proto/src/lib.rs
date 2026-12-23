@@ -5,12 +5,13 @@
 //! anything is allocated, and a malformed message is an error, not a panic.
 //! All of it goes through the encryption in `secure`.
 
+pub mod layouts;
 pub mod paths;
 pub mod secure;
 
 use std::io::{self, Read, Write};
 
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 pub const DEFAULT_PORT: u16 = 47800;
 /// The largest message accepted. A 4K key frame is far below this.
 pub const MAX_MESSAGE: usize = 32 << 20;
@@ -80,6 +81,9 @@ pub enum Message {
     /// A key by its Linux input event code, which names a place on the
     /// keyboard and not a letter.
     Key { code: u16, down: bool },
+    /// From the host: the keyboard layout it has now, by Windows' number,
+    /// which `layouts` knows. The keys that follow are meant in this one.
+    Layout { windows: u32 },
     /// Either way: what was just copied.
     Clipboard(Clip),
     /// From the agent: what the desktop plays. None is sent during silence.
@@ -218,6 +222,10 @@ impl Message {
                 head.push(10);
                 body = data;
             }
+            Message::Layout { windows } => {
+                head.push(15);
+                head.extend(windows.to_le_bytes());
+            }
             Message::Listen { on } => head.extend([13, u8::from(*on)]),
             Message::Voice { data } => {
                 head.push(14);
@@ -347,6 +355,7 @@ impl Message {
             14 => Message::Voice {
                 data: f.sound(VOICE_FRAME)?,
             },
+            15 => Message::Layout { windows: f.u32()? },
             _ => return Err(bad("unknown message")),
         };
         if !f.0.is_empty() {
@@ -386,6 +395,7 @@ mod tests {
             Message::Button { button: 4, down: true },
             Message::Wheel { x: -120, y: 30 },
             Message::Key { code: 125, down: false },
+            Message::Layout { windows: 0x0002_0409 },
             Message::Clipboard(Clip::Text("Grüße\n✓".into())),
             Message::Clipboard(Clip::Image(vec![0x89, b'P'])),
             Message::Clipboard(Clip::Files(vec!["/tmp/ü".into(), r"C:\x".into()])),

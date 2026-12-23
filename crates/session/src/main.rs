@@ -175,7 +175,7 @@ mod linux {
             size: (1920, 1080),
             fps: 60,
             bitrate: 200,
-            layout: "us".into(),
+            layout: "windows".into(),
             microphone: false,
             gpu: "NVIDIA".into(),
             run: String::new(),
