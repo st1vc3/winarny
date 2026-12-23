@@ -9,7 +9,8 @@ Windows program.
 
 Open `winarny.exe` and press **Start desktop**. If WSL, Arch or programs in it
 are missing, the button says **Install** and the window lists what it will do.
-A first installation downloads about 500 MB.
+A first installation asks for a Linux user name and a password, and downloads
+about 500 MB.
 
 Needs an NVIDIA graphics card with a current driver, and Windows 11.
 
@@ -46,6 +47,18 @@ Your own Hyprland settings go in `~/.config/winarny/hyprland.lua` in Linux. The
 launcher keeps its settings and log in `%LOCALAPPDATA%\winarny`, and the desktop
 keeps logs in `~/.local/share/winarny/logs`.
 
+### Linux user and password
+
+Linux asks for the password when you use `sudo`, for example to install a program:
+`sudo pacman -S gimp`. The desktop itself starts without it. **Account** in the
+launcher sets a new password, also if you forgot the old one, or if your Linux
+is from before Winarny asked for one. It doesn't change the user's name.
+
+The Linux desktop has a US keyboard, whatever Windows uses. So a password is safest
+with letters and digits that are on the same keys there. Winarny doesn't keep it. It
+doesn't protect Linux from others who use your Windows account, as `wsl -u root`
+needs no password.
+
 ### Start menu and uninstalling
 
 Pressing **Install** or **Start desktop** also puts Winarny in the Start menu, for
@@ -77,7 +90,7 @@ It counts for all WSL distros together, and from the next start of WSL.
 
 ```powershell
 .\winarny.exe check                              # what is missing
-.\winarny.exe setup                              # install it
+.\winarny.exe setup                              # install it, without a password for sudo
 .\run-desktop.ps1 -Fullscreen -Run "firefox"    # start, and wait for the end
 ```
 

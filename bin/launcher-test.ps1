@@ -2,7 +2,7 @@
 Set-Location (Split-Path $PSScriptRoot)
 Add-Type -AssemblyName System.Drawing
 Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class L{public struct R{public int l,t,r,b;}
-[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindow(string c,string n);[DllImport("user32.dll")]public static extern IntPtr GetDlgItem(IntPtr w,int i);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr w,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool PostMessage(IntPtr w,int m,IntPtr a,IntPtr b);[DllImport("user32.dll")]public static extern bool PrintWindow(IntPtr w,IntPtr dc,int f);[DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr w,out R r);[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr w);[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern bool SetProcessDPIAware();}'
+[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindow(string c,string n);[DllImport("user32.dll")]public static extern IntPtr GetDlgItem(IntPtr w,int i);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern int GetWindowText(IntPtr w,StringBuilder s,int n);[DllImport("user32.dll")]public static extern bool PostMessage(IntPtr w,int m,IntPtr a,IntPtr b);[DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr SendMessage(IntPtr w,int m,IntPtr a,string b);[DllImport("user32.dll")]public static extern bool PrintWindow(IntPtr w,IntPtr dc,int f);[DllImport("user32.dll")]public static extern bool GetWindowRect(IntPtr w,out R r);[DllImport("user32.dll")]public static extern bool IsIconic(IntPtr w);[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern bool SetProcessDPIAware();}'
 [void][L]::SetProcessDPIAware()
 function Find($c) { [L]::FindWindow($c, [NullString]::Value) }
 function Text($i) { $s = [Text.StringBuilder]::new(99); [void][L]::GetWindowText([L]::GetDlgItem((Find 'winarny-launcher'), $i), $s, 99); "$s" }
@@ -35,13 +35,15 @@ echo arch=yes& echo encoder=yes& if exist done (echo missing=& echo user=a) else
 exit /b 0
 "@
 function Open-Fake { $script:p = Start-Process .\winarny.exe -PassThru -ArgumentList '--entry=', '--wsl', "`"$d\wsl.cmd`""; [void](Wait-For { (Find 'winarny-launcher') -ne 0 } 5) }
+# The questions for a new Linux user.
+function Answer { $asked = Wait-For { (Find 'winarny-account') -ne 0 } 5; $w = Find 'winarny-account'; foreach ($i in 10, 11, 12) { [void][L]::SendMessage([L]::GetDlgItem($w, $i), 12, 0, 'tester') }; [void][L]::PostMessage($w, 0x111, 1, 0); "asked for a name and a password after $asked s" }
 function Close-Fake { [void][L]::PostMessage((Find 'winarny-launcher'), 0x10, 0, 0); [void]$p.WaitForExit(4000) }
 Set-Content "$d\broken" x; Open-Fake
 "without WSL: offers to install after $(Wait-For { (Text 1) -eq 'Install' } 8) s"; Shot lacking
-[void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 1, 0)
+[void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 1, 0); Answer
 "virtualization is off: gave up after $(Wait-For { (Text 1) -eq 'Start desktop' } 15) s"; Shot failed; Close-Fake
 Remove-Item "$d\broken"; Open-Fake; [void](Wait-For { (Text 1) -eq 'Install' } 8)
-[void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 1, 0); Start-Sleep 2; "installing: $(Text 1)"; Shot installing
+[void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 1, 0); Answer; Start-Sleep 2; "installing: $(Text 1)"; Shot installing
 "installed after: $(Wait-For { (Text 1) -eq 'Start desktop' } 20) s"; Shot installed; Close-Fake
 'what was asked of wsl.exe:'; Get-Content "$d\calls.txt" | Group-Object | ForEach-Object { "  $($_.Count)x $($_.Name)" }
 Remove-Item $d -Recurse

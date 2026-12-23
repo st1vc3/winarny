@@ -1,14 +1,17 @@
 //! The window with the button.
 
-use crate::setup::{Check, Need, check};
+mod account;
+
+use crate::setup::{Account, Check, Need, check, suggested_name};
 use crate::start::{NEEDS_SETUP, reason};
 use crate::wsl::{NO_CONSOLE, Wsl};
 use anyhow::{Context, Result};
 use std::cell::RefCell;
 use std::fs::File;
+use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
@@ -29,6 +32,7 @@ const FULLSCREEN: usize = 10;
 const FIREFOX: usize = 11;
 const MICROPHONE: usize = 12;
 const LICENSES: usize = 20;
+const ACCOUNT: usize = 21;
 
 /// Red, green and blue as Windows wants them.
 const fn color(rgb: u32) -> COLORREF {
@@ -57,6 +61,7 @@ struct Launcher {
     fullscreen: HWND,
     firefox: HWND,
     microphone: HWND,
+    account: HWND,
     wsl: Wsl,
     /// The name in the Start menu; empty for none.
     entry: String,
@@ -65,6 +70,8 @@ struct Launcher {
     checked: Option<Receiver<Check>>,
     state: State,
     note: &'static str,
+    /// What to say once the setup that runs is through.
+    done: &'static str,
     step: String,
     full: bool,
     fox: bool,
@@ -89,8 +96,9 @@ impl Launcher {
         self.folder.join("settings.txt")
     }
 
-    /// Runs this program again to do something, with a log.
-    fn spawn(&self, args: &[&str]) -> Result<Child> {
+    /// Runs this program again to do something, with a log. What it should
+    /// read goes through a pipe, where nobody else sees it.
+    fn spawn(&self, args: &[&str], input: Option<String>) -> Result<Child> {
         std::fs::create_dir_all(&self.folder)?;
         let out = File::create(self.log())?;
         let mut command = Command::new(std::env::current_exe()?);
@@ -99,21 +107,48 @@ impl Launcher {
             command.arg("--wsl").arg(&self.wsl.exe);
         }
         command
-            .stdin(std::process::Stdio::null())
+            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
             .stderr(out.try_clone()?)
             .stdout(out)
             .creation_flags(NO_CONSOLE);
-        command.spawn().context("starting winarny.exe again")
+        let mut child = command.spawn().context("starting winarny.exe again")?;
+        if let (Some(input), Some(mut to)) = (input, child.stdin.take()) {
+            to.write_all(input.as_bytes())?;
+        }
+        Ok(child)
     }
 
-    fn begin(&mut self) -> Result<State> {
-        if !self.entry.is_empty() {
+    /// Whether the user has to be asked for a name and a password first, and
+    /// the name to suggest for a new one.
+    fn question(&self, button: usize) -> Option<Option<String>> {
+        match &self.state {
+            State::Lacking(all) if all.contains(&Need::Arch) || all.contains(&Need::User) => {
+                Some(Some(suggested_name()))
+            }
+            _ if button == ACCOUNT => Some(None),
+            _ => None,
+        }
+    }
+
+    fn begin(&mut self, account: Option<Account>) -> Result<State> {
+        let lacking = matches!(self.state, State::Lacking(_));
+        if !self.entry.is_empty() && (lacking || account.is_none()) {
             // The desktop works without. It fails while a desktop runs from
             // the older copy, and is tried again at the next start.
             let _ = crate::install::add(&self.entry);
         }
-        if matches!(self.state, State::Lacking(_)) {
-            return Ok(State::Installing(self.spawn(&["setup"])?));
+        if lacking || account.is_some() {
+            self.step.clear();
+            self.done = if lacking {
+                "Everything is installed. Press the button to start."
+            } else {
+                "The password is set. It works with sudo in the Linux terminal."
+            };
+            let child = match account {
+                Some(account) => self.spawn(&["setup", "--account"], Some(account.to_lines()))?,
+                None => self.spawn(&["setup"], None)?,
+            };
+            return Ok(State::Installing(child));
         }
         let mut args = vec!["start"];
         if self.full {
@@ -125,7 +160,7 @@ impl Launcher {
         if !self.mic {
             args.push("--no-microphone");
         }
-        Ok(State::Starting(self.spawn(&args)?))
+        Ok(State::Starting(self.spawn(&args, None)?))
     }
 
     /// Opens the licenses in the editor.
@@ -156,11 +191,11 @@ impl Launcher {
     fn read_log(&self) -> String {
         String::from_utf8_lossy(&std::fs::read(self.log()).unwrap_or_default()).into_owned()
     }
-    fn press_start(&mut self) {
+    fn press_start(&mut self, account: Option<Account>) {
         if self.busy() {
             return;
         }
-        self.state = self.begin().unwrap_or_else(|e| State::Failed(format!("{e:#}")));
+        self.state = self.begin(account).unwrap_or_else(|e| State::Failed(format!("{e:#}")));
         self.refresh();
     }
 
@@ -187,7 +222,10 @@ impl Launcher {
             self.checked = None;
             if !self.busy() {
                 self.state = match found {
-                    Check::Ready(_) => return None,
+                    Check::Ready(_) => {
+                        self.refresh();
+                        return None;
+                    }
                     Check::Needs(all) => State::Lacking(all),
                     Check::Cannot(why) => State::Failed(why),
                 };
@@ -201,7 +239,7 @@ impl Launcher {
         if let Some(status) = child.try_wait().ok().flatten() {
             self.state = if status.success() {
                 self.note = if installing {
-                    "Everything is installed. Press the button to start."
+                    self.done
                 } else {
                     "The desktop was closed."
                 };
@@ -272,6 +310,9 @@ impl Launcher {
                 let _ = EnableWindow(button, free);
                 let _ = InvalidateRect(Some(button), None, true);
             }
+            // Only once it is known whether there is a user already.
+            let _ = EnableWindow(self.account, free && self.checked.is_none());
+            let _ = InvalidateRect(Some(self.account), None, true);
             if free && GetForegroundWindow() == self.window {
                 let _ = SetFocus(Some(self.start));
             }
@@ -320,7 +361,7 @@ impl Launcher {
             let (status, tone) = self.status();
             let hint = "Win+Shift+Q closes the desktop and everything open in it.\nCtrl+Alt+Home goes back to Windows and leaves it running.";
             for (text, font, color, area, format) in [
-                ("Winarny", 0, BRIGHT, [28, 20, 300, 36], DT_SINGLELINE),
+                ("Winarny", 0, BRIGHT, [28, 20, 220, 36], DT_SINGLELINE),
                 (&*status, 2, tone, [28, 60, 404, 58], DT_WORDBREAK | DT_END_ELLIPSIS),
                 (hint, 2, DIM, [28, 250, 404, 42], DT_WORDBREAK),
             ] {
@@ -355,30 +396,51 @@ impl Launcher {
         } else {
             fill
         };
-        let (dc, mut area) = (item.hDC, item.rcItem);
-        let round = self.scale(12);
-        // SAFETY: Windows gave the drawing context for this; what is made
-        // here is deselected before it is deleted.
-        unsafe {
-            let back = CreateSolidBrush(BACK);
-            FillRect(dc, &area, back);
-            let _ = DeleteObject(back.into());
-            let (brush, pen) = (CreateSolidBrush(fill), CreatePen(PS_INSIDEFRAME, self.scale(2), edge));
-            let old = (SelectObject(dc, brush.into()), SelectObject(dc, pen.into()));
-            let _ = RoundRect(dc, area.left, area.top, area.right, area.bottom, round, round);
-            SelectObject(dc, old.0);
-            SelectObject(dc, old.1);
-            let _ = DeleteObject(brush.into());
-            let _ = DeleteObject(pen.into());
-            let mut text = [0; 64];
-            let n = GetWindowTextW(item.hwndItem, &mut text) as usize;
-            SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, if off { DIM } else { BRIGHT });
-            let old = SelectObject(dc, self.fonts[if id == START { 1 } else { 2 }].into());
-            DrawTextW(dc, &mut text[..n], &mut area, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            SelectObject(dc, old);
-        }
+        let tone = if off { DIM } else { BRIGHT };
+        let font = self.fonts[if id == START { 1 } else { 2 }];
+        draw_box(item, fill, edge, tone, font, self.scale(12), self.scale(2));
     }
+}
+
+/// Draws a button with its text.
+fn draw_box(item: &DRAWITEMSTRUCT, fill: COLORREF, edge: COLORREF, tone: COLORREF, font: HFONT, round: i32, line: i32) {
+    let (dc, mut area) = (item.hDC, item.rcItem);
+    // SAFETY: Windows gave the drawing context for this; what is made here is
+    // deselected before it is deleted.
+    unsafe {
+        let back = CreateSolidBrush(BACK);
+        FillRect(dc, &area, back);
+        let _ = DeleteObject(back.into());
+        let (brush, pen) = (CreateSolidBrush(fill), CreatePen(PS_INSIDEFRAME, line, edge));
+        let old = (SelectObject(dc, brush.into()), SelectObject(dc, pen.into()));
+        let _ = RoundRect(dc, area.left, area.top, area.right, area.bottom, round, round);
+        SelectObject(dc, old.0);
+        SelectObject(dc, old.1);
+        let _ = DeleteObject(brush.into());
+        let _ = DeleteObject(pen.into());
+        let mut text = [0; 64];
+        let n = GetWindowTextW(item.hwndItem, &mut text) as usize;
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, tone);
+        let old = SelectObject(dc, font.into());
+        DrawTextW(dc, &mut text[..n], &mut area, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(dc, old);
+    }
+}
+
+/// Does what the two buttons do that may ask for a name and a password. The
+/// launcher isn't borrowed while it asks, as its window goes on living.
+fn press(window: HWND, button: usize) {
+    let Some((question, fonts)) = with(|l| (l.question(button), l.fonts)) else {
+        return;
+    };
+    let account = match question.map(|name| account::ask(window, fonts, name)) {
+        None => None,
+        Some(Ok(Some(account))) => Some(account),
+        Some(Ok(None)) => return,
+        Some(Err(e)) => return complain(&format!("{e:#}")),
+    };
+    with(|l| l.press_start(account));
 }
 
 fn with<T>(f: impl FnOnce(&mut Launcher) -> T) -> Option<T> {
@@ -391,7 +453,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
     match message {
         WM_COMMAND => {
             match w.0 & 0xffff {
-                START => _ = with(Launcher::press_start),
+                button @ (START | ACCOUNT) => press(window, button),
                 LICENSES => _ = with(|l| l.show_licenses()),
                 which @ (FULLSCREEN | FIREFOX | MICROPHONE) => _ = with(|l| l.toggle(which)),
                 _ => {}
@@ -517,11 +579,13 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
             fullscreen: button(FULLSCREEN, [28, 196, 128, 40])?,
             microphone: button(MICROPHONE, [166, 196, 128, 40])?,
             firefox: button(FIREFOX, [304, 196, 128, 40])?,
+            account: button(ACCOUNT, [264, 24, 80, 28])?,
             wsl,
             entry,
             folder: PathBuf::from(own).join("winarny"),
             checked: None,
             step: String::new(),
+            done: "",
             state: State::Idle,
             note: "Arch Linux with Hyprland, in a window of its own.",
             full: true,
@@ -529,6 +593,7 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
             mic: true,
             fonts: [font(24, 600), font(18, 600), font(14, 400)],
         };
+        SetWindowTextW(launcher.account, w!("Account"))?;
         SetWindowTextW(button(LICENSES, [352, 24, 80, 28])?, w!("Licenses"))?;
         if let Ok(kept) = std::fs::read_to_string(launcher.settings()) {
             launcher.full = !kept.contains("fullscreen=false");

@@ -10,7 +10,7 @@ use std::path::Path;
 const OLDEST: (u32, u32, u32) = (2, 7, 0);
 
 const PROGRAMS: &str = "hyprland labwc mesa foot fuzzel waybar acl pipewire pipewire-pulse wireplumber libpulse libva \
-     libxkbcommon dbus iproute2 kmod xorg-xwayland ttf-dejavu firefox fastfetch git thunar gvfs tumbler";
+     libxkbcommon dbus iproute2 kmod xorg-xwayland ttf-dejavu firefox fastfetch git sudo thunar gvfs tumbler";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Need {
@@ -153,9 +153,100 @@ fn say(what: &str) {
     println!("> {what}");
 }
 
+/// Who the Linux user is to be. Not `Debug`, so that no log can have it.
+pub struct Account {
+    /// None for the user that is there already.
+    pub name: Option<String>,
+    pub password: String,
+}
+
+/// Names that Arch has for its own users and groups.
+const TAKEN: &str = "root sys mem ftp mail log smmsp proc games lock network floppy scanner power nobody adm wheel \
+     empower utmp audio clock disk input kmem kvm lp optical render sgx storage tty uucp video users rfkill alpm bin \
+     daemon http dbus tss uuidd seat avahi polkitd git rtkit colord geoclue";
+
+impl Account {
+    pub fn name_problem(&self) -> Option<&'static str> {
+        let name = self.name.as_deref()?;
+        let fine = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
+        if name.is_empty() {
+            Some("Linux needs a user name.")
+        } else if name.len() > 32 {
+            Some("The user name can have 32 letters at most.")
+        } else if !name.starts_with(|c: char| c.is_ascii_lowercase()) || !name.chars().all(fine) {
+            Some(
+                "The user name has to start with a small letter, and can only have small letters a to z, digits, - and _.",
+            )
+        } else if name.starts_with("systemd-") || TAKEN.split_whitespace().any(|t| t == name) {
+            Some("Linux uses this name itself. Choose another one.")
+        } else {
+            None
+        }
+    }
+
+    pub fn problem(&self) -> Option<&'static str> {
+        self.name_problem().or(if self.password.is_empty() {
+            Some("The password is empty.")
+        } else if self.password.chars().any(char::is_control) {
+            Some("The password has a sign in it that can't be typed.")
+        } else {
+            None
+        })
+    }
+
+    /// For another process of ours: the name, if any, and the password.
+    pub fn to_lines(&self) -> String {
+        format!("{}\n{}\n", self.name.as_deref().unwrap_or(""), self.password)
+    }
+    pub fn from_lines(text: &str) -> Result<Account> {
+        let mut lines = text.lines();
+        let name = lines.next().context("no user name")?;
+        let account = Account {
+            name: (!name.is_empty()).then(|| name.to_owned()),
+            password: lines.next().context("no password")?.to_owned(),
+        };
+        match account.problem() {
+            Some(why) => bail!(why),
+            None => Ok(account),
+        }
+    }
+}
+
+/// Sets the password, and lets the user do with it what needs root.
+fn set_password(wsl: &Wsl, password: &str) -> Result<()> {
+    say("Setting the password");
+    let script = "set -e
+export LC_ALL=C
+name=$(getent passwd 1000 | cut -d: -f1)
+usermod --append --groups wheel \"$name\"
+umask 337
+# sudo takes no notice of names with a dot, so it never sees half a file.
+new=/etc/sudoers.d/winarny.new
+rm -f $new
+echo '%wheel ALL=(ALL:ALL) ALL' > $new
+visudo -cqf $new
+mv -f $new /etc/sudoers.d/winarny
+echo \"user=$name\"
+";
+    let said = wsl.script(script, |_| {}).context("allowing sudo")?;
+    let name = said.lines().find_map(|l| l.strip_prefix("user=")).unwrap_or("").trim();
+    ensure!(!name.is_empty(), "there is no Linux user");
+    // Through a pipe, as other programs can read what a command is given.
+    let line = format!("{name}:{password}\n");
+    let out = Wsl::run(wsl.inside().arg("chpasswd"), line.as_bytes(), |_| {})?;
+    ensure!(out.fine, "setting the password: {}", explain(&out.text));
+    Ok(())
+}
+
 /// Installs all that is missing, and tells how it goes on lines that begin
 /// with ">".
-pub fn run(wsl: &Wsl) -> Result<()> {
+pub fn run(wsl: &Wsl, account: Option<&Account>) -> Result<()> {
+    let name = account.and_then(|a| a.name.clone()).unwrap_or_else(suggested_name);
+    install(wsl, &name)?;
+    account.map_or(Ok(()), |a| set_password(wsl, &a.password))
+}
+
+fn install(wsl: &Wsl, name: &str) -> Result<()> {
     let mut before = None;
     loop {
         let need = match check(wsl) {
@@ -177,14 +268,14 @@ pub fn run(wsl: &Wsl) -> Result<()> {
                 let out = Wsl::run(wsl.command().arg("--update"), b"", |l| println!("{l}"))?;
                 ensure!(out.fine, "updating WSL: {}", explain(&out.text));
             }
-            Need::Arch => install_arch(wsl)?,
-            Need::Programs(_) | Need::User => furnish(wsl)?,
+            Need::Arch => install_arch(wsl, name)?,
+            Need::Programs(_) | Need::User => furnish(wsl, name)?,
         }
         before = Some(need);
     }
 }
 
-fn install_arch(wsl: &Wsl) -> Result<()> {
+fn install_arch(wsl: &Wsl, name: &str) -> Result<()> {
     say("Downloading Arch Linux");
     let default = distros(wsl)?.into_iter().next();
     let args = ["--install", "archlinux", "--name", &wsl.distro, "--no-launch"];
@@ -196,10 +287,15 @@ fn install_arch(wsl: &Wsl) -> Result<()> {
     {
         wsl.ask(&["--set-default", &default])?;
     }
-    furnish(wsl)?;
+    furnish(wsl, name)?;
     // It reads who the usual user is when it starts.
     wsl.ask(&["--terminate", &wsl.distro])?;
     Ok(())
+}
+
+/// The name in Windows, if Linux takes it.
+pub fn suggested_name() -> String {
+    user_name(&std::env::var("USERNAME").unwrap_or_default())
 }
 
 /// A name that Linux takes, like the one in Windows.
@@ -210,21 +306,20 @@ fn user_name(windows: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .take(30)
         .collect();
-    let taken = [
-        "root", "bin", "daemon", "mail", "ftp", "http", "nobody", "dbus", "git", "avahi", "polkitd", "rtkit",
-    ];
-    if name.starts_with(|c: char| c.is_ascii_lowercase()) && !taken.contains(&&*name) {
-        name
-    } else {
-        "winarny".into()
+    let account = Account {
+        name: Some(name),
+        password: String::new(),
+    };
+    match (account.name_problem(), account.name) {
+        (None, Some(name)) => name,
+        _ => "winarny".into(),
     }
 }
 
 /// Puts the programs and the user into the distro. Does no harm if they are
 /// there already.
-fn furnish(wsl: &Wsl) -> Result<()> {
+fn furnish(wsl: &Wsl, name: &str) -> Result<()> {
     say("Installing the desktop. This takes a few minutes.");
-    let name = user_name(&std::env::var("USERNAME").unwrap_or_default());
     let script = format!(
         "set -e
 export LC_ALL=C.UTF-8 # what it says is read below
@@ -436,5 +531,55 @@ mod tests {
         assert_eq!(user_name("Žiga"), "iga");
         assert_eq!(user_name("7of9"), "winarny");
         assert_eq!(user_name("root"), "winarny");
+    }
+
+    #[test]
+    fn bad_names_and_passwords_are_refused() {
+        let problem = |name: &str, password: &str| {
+            let account = Account {
+                name: Some(name.into()),
+                password: password.into(),
+            };
+            account.problem().is_some()
+        };
+        for fine in ["anna", "a", "anna-maria_2"] {
+            assert!(!problem(fine, "x"), "{fine}");
+        }
+        let long = "a".repeat(33);
+        for bad in [
+            "",
+            "Anna",
+            "2a",
+            "-a",
+            "a b",
+            "a:b",
+            "a;b",
+            "$(id)",
+            "ž",
+            "a\n",
+            "root",
+            "wheel",
+            "systemd-x",
+            &long,
+        ] {
+            assert!(problem(bad, "x"), "{bad}");
+        }
+        assert!(problem("anna", ""));
+        assert!(problem("anna", "a\nroot:b"));
+        assert!(!problem("anna", " ä:\"$(id) "));
+    }
+
+    #[test]
+    fn accounts_survive_the_way_to_the_setup() {
+        for name in [None, Some("anna".to_owned())] {
+            let account = Account {
+                name,
+                password: " a:b ".into(),
+            };
+            let back = Account::from_lines(&account.to_lines()).unwrap();
+            assert!(back.name == account.name && back.password == account.password);
+        }
+        assert!(Account::from_lines("anna\n").is_err());
+        assert!(Account::from_lines("a b\nx\n").is_err());
     }
 }

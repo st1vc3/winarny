@@ -64,7 +64,12 @@ mod app {
     #[derive(Subcommand)]
     enum What {
         /// Install what is missing.
-        Setup,
+        Setup {
+            /// Read a user name and a password for Linux, each on a line of
+            /// its own. An empty name is the user that is there already.
+            #[arg(long)]
+            account: bool,
+        },
         /// Say what is missing.
         Check,
         /// Run the desktop.
@@ -83,6 +88,19 @@ mod app {
             println!("Error: {e:#}");
             1
         })
+    }
+
+    fn set_up(wsl: &Wsl, account: bool) -> anyhow::Result<i32> {
+        let account = if account {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+            Some(setup::Account::from_lines(&text)?)
+        } else {
+            None
+        };
+        setup::run(wsl, account.as_ref())?;
+        println!("> Ready");
+        Ok(0)
     }
 
     pub fn main() -> i32 {
@@ -111,10 +129,7 @@ mod app {
                 }
             },
             Some(What::Start(options)) => result(start::run(&wsl, &options)),
-            Some(What::Setup) => result(setup::run(&wsl).map(|()| {
-                println!("> Ready");
-                0
-            })),
+            Some(What::Setup { account }) => result(set_up(&wsl, account)),
             Some(What::Check) => {
                 match setup::check(&wsl) {
                     setup::Check::Ready(_) => println!("Everything is there."),
