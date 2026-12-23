@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><title>winarny browser test</title>
+<style>body{margin:0;font:20px sans-serif;height:6000px;background:linear-gradient(#fff,#8cf)}textarea{width:96vw;height:90vh;margin:1vh 1vw;font:28px sans-serif}canvas,video{position:fixed;left:0;top:0;width:100vw;height:100vh;background:#000}</style>
+<textarea id=t autofocus></textarea>
+<script>
+window.got={clicks:0,moves:0,wheel:0};
+addEventListener('mousedown',()=>got.clicks++);addEventListener('mousemove',()=>got.moves++);addEventListener('wheel',()=>got.wheel++);
+</script>
