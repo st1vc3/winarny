@@ -29,5 +29,6 @@ for f in "$O"/?-*; do
     if [ "$(tail -1 "$f")" = "exit 0" ]; then grep -E '^test |^exit' "$f" | grep -v ' 0 passed'; else cat "$f"; bad=1; fi
 done
 cp "$WINARNY_HOME/target-win/x86_64-pc-windows-gnu/release/winarny.exe" . || { echo "winarny.exe was not replaced"; bad=1; }
+{ cat winarny.exe && gzip -dc "$WINARNY_HOME/linux.tar.gz"; } | grep -aqF "$HOME/" && { echo "winarny.exe has paths of $HOME in it"; bad=1; }
 rm -r "$O"
 exit $bad
