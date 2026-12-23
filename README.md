@@ -5,6 +5,12 @@ to 4K and 240 Hz. Linux runs in WSL 2 and draws on the GPU. Its picture is
 encoded there, sent over an encrypted local connection and decoded by the
 Windows program.
 
+**[Download winarny.exe](https://github.com/st1vc3/winarny/releases/latest/download/winarny.exe)**
+(the [latest release](https://github.com/st1vc3/winarny/releases/latest), for Windows 11 with an NVIDIA graphics card)
+
+Windows may warn you when you open it, because the program isn't signed. If you
+downloaded it from here and want to run it, choose **More info** and then **Run anyway**.
+
 ![The Linux desktop with Firefox, a terminal and the file manager](docs/desktop.png)
 
 ## Use
