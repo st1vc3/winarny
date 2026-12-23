@@ -28,6 +28,7 @@ const START: usize = 1; // also what Enter presses
 const FULLSCREEN: usize = 10;
 const FIREFOX: usize = 11;
 const MICROPHONE: usize = 12;
+const LICENSES: usize = 20;
 
 /// Red, green and blue as Windows wants them.
 const fn color(rgb: u32) -> COLORREF {
@@ -118,6 +119,17 @@ impl Launcher {
             args.push("--no-microphone");
         }
         Ok(State::Starting(self.spawn(&args)?))
+    }
+
+    /// Opens the licenses in the editor.
+    fn show_licenses(&self) {
+        let file = self.folder.join("licenses.txt");
+        let shown = std::fs::create_dir_all(&self.folder)
+            .and_then(|()| std::fs::write(&file, crate::app::LICENSES))
+            .and_then(|()| Command::new("notepad.exe").arg(&file).spawn());
+        if let Err(e) = shown {
+            complain(&format!("The licenses can't be shown: {e}"));
+        }
     }
 
     /// Looks what is installed, which takes a moment.
@@ -301,7 +313,7 @@ impl Launcher {
             let (status, tone) = self.status();
             let hint = "Win+Shift+Q closes the desktop and everything open in it.\nCtrl+Alt+Home goes back to Windows and leaves it running.";
             for (text, font, color, area, format) in [
-                ("Winarny", 0, BRIGHT, [28, 20, 404, 36], DT_SINGLELINE),
+                ("Winarny", 0, BRIGHT, [28, 20, 300, 36], DT_SINGLELINE),
                 (&*status, 2, tone, [28, 60, 404, 58], DT_WORDBREAK | DT_END_ELLIPSIS),
                 (hint, 2, DIM, [28, 250, 404, 42], DT_WORDBREAK),
             ] {
@@ -373,6 +385,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         WM_COMMAND => {
             match w.0 & 0xffff {
                 START => _ = with(Launcher::press_start),
+                LICENSES => _ = with(|l| l.show_licenses()),
                 which @ (FULLSCREEN | FIREFOX | MICROPHONE) => _ = with(|l| l.toggle(which)),
                 _ => {}
             }
@@ -508,6 +521,7 @@ pub fn main(wsl: Wsl) -> Result<()> {
             mic: true,
             fonts: [font(24, 600), font(18, 600), font(14, 400)],
         };
+        SetWindowTextW(button(LICENSES, [352, 24, 80, 28])?, w!("Licenses"))?;
         if let Ok(kept) = std::fs::read_to_string(launcher.settings()) {
             launcher.full = !kept.contains("fullscreen=false");
             launcher.fox = kept.contains("firefox=true");

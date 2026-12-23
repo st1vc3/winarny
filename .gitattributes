@@ -5,3 +5,6 @@
 # Made by crates/sys/generate.sh.
 crates/sys/src/nvenc.rs linguist-generated
 crates/sys/src/va.rs linguist-generated
+
+# Made by crates/launcher/notices.py.
+THIRD-PARTY.txt linguist-generated

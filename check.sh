@@ -14,6 +14,7 @@ pack() { # the Linux programs, as they will be in /usr/lib/winarny
         tar -c --sort=name --mtime=@0 --owner=0 --group=0 -C "$P" . | gzip -9n > "$WINARNY_HOME/linux.tar.gz"
 }
 cargo fmt --all
+python3 crates/launcher/notices.py || exit # THIRD-PARTY.txt, which goes into winarny.exe
 LINUX="-p winarny-agent -p winarny-session -p winarny-video -p winarny-driver -p winarny-for-hyprland -p winarny-for-programs"
 { cargo build --release $LINUX && pack; echo "exit $?"; } > "$O/0-linux" 2>&1
 { cargo test --workspace; echo "exit $?"; } > "$O/1-tests" 2>&1 &

@@ -46,6 +46,21 @@ Your own Hyprland settings go in `~/.config/winarny/hyprland.lua` in Linux. The
 launcher keeps its settings and log in `%LOCALAPPDATA%\winarny`, and the desktop
 keeps logs in `~/.local/share/winarny/logs`.
 
+### Processor and memory
+
+Linux can use all processor cores, shared with Windows, and up to about half of
+the memory. These are WSL's defaults. To change them, create `.wslconfig` in your
+Windows user folder, for example:
+
+```ini
+[wsl2]
+processors=12
+memory=40GB
+```
+
+It counts for all WSL distros together, and from the next start of WSL.
+`wsl --shutdown` stops it, and closes everything open in every distro.
+
 ### From a console
 
 ```powershell
@@ -56,6 +71,9 @@ keeps logs in `~/.local/share/winarny/logs`.
 
 `run-desktop.ps1` only passes its options to `winarny.exe start`, and exists
 because PowerShell doesn't wait for a program without a console.
+
+`.\winarny.exe licenses` prints the licenses of all that is in the program; the
+**Licenses** button shows them too.
 
 ## Limits
 
@@ -129,5 +147,11 @@ minute, or after a jump, so longer tests there have to be done by hand.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The definitions in `crates/sys` are made from headers of
+MIT, see [LICENSE](LICENSE). `winarny.exe` also contains libraries of others, all
+under licenses that allow passing it on together with their notices. Those are in
+[THIRD-PARTY.txt](THIRD-PARTY.txt) and in the program itself, so `winarny.exe`
+can be shared as a single file. `check.sh` collects them anew, and stops if a
+library has a license that nobody has looked at yet.
+
+The definitions in `crates/sys` are made from headers of
 others, whose notices are in [crates/sys/NOTICES.txt](crates/sys/NOTICES.txt).

@@ -4,6 +4,7 @@
 //!   winarny setup    installs what is missing
 //!   winarny start    runs the desktop
 //!   winarny show     is the window that shows the desktop
+//!   winarny licenses prints the licenses of all that is inside
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
@@ -33,6 +34,14 @@ mod app {
     use clap::{Parser, Subcommand};
     use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE};
 
+    /// Winarny's license, and the notices that others' work in it asks for.
+    pub const LICENSES: &str = concat!(
+        "Winarny\n\n",
+        include_str!("../../../LICENSE"),
+        "\n",
+        include_str!("../../../THIRD-PARTY.txt")
+    );
+
     #[derive(Parser)]
     #[command(name = "winarny")]
     struct Args {
@@ -54,6 +63,8 @@ mod app {
         Check,
         /// Run the desktop.
         Start(start::Options),
+        /// Print the licenses of Winarny and all that is inside.
+        Licenses,
         /// Show a desktop that runs already.
         #[command(disable_help_flag = true)]
         Show,
@@ -104,6 +115,12 @@ mod app {
                         all.iter().for_each(|n| println!("It's necessary to {}.", n.describe()))
                     }
                 }
+                0
+            }
+            Some(What::Licenses) => {
+                use std::io::Write;
+                // Whoever reads this may stop early, which is no error.
+                let _ = std::io::stdout().write_all(LICENSES.as_bytes());
                 0
             }
             Some(What::Show) => 1, // handled above
