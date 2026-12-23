@@ -1,0 +1,11 @@
+[package]
+name = "winarny-proto"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+snow = "0.10"

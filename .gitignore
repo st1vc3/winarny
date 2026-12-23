@@ -1,0 +1,14 @@
+# Build output. winarny.exe and the test programs come from check.sh.
+/target/
+*.exe
+__pycache__/
+
+# What the tests in bin leave behind: logs, recordings of the picture and the
+# sound, screenshots, and clips.
+/bin/*.log
+/bin/*.log.err
+/bin/*.hevc
+/bin/*.f32
+/bin/*.png
+*.mp4
+*.webm

@@ -1,0 +1,7 @@
+# Linux runs these from the Windows checkout, so no line may end in CRLF.
+* text=auto eol=lf
+*.ico binary
+
+# Made by crates/sys/generate.sh.
+crates/sys/src/nvenc.rs linguist-generated
+crates/sys/src/va.rs linguist-generated
