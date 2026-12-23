@@ -1,0 +1,112 @@
+//! The program people start. Without arguments it is a window with a button
+//! that starts the desktop, or first installs what that needs. The same
+//! program does each of these when it is told to, in a process of its own:
+//!   winarny setup    installs what is missing
+//!   winarny start    runs the desktop
+//!   winarny show     is the window that shows the desktop
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod setup;
+#[cfg(windows)]
+mod start;
+#[cfg(windows)]
+mod window;
+#[cfg(windows)]
+mod wsl;
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("the launcher runs on Windows");
+    std::process::exit(1);
+}
+
+#[cfg(windows)]
+fn main() {
+    std::process::exit(app::main());
+}
+
+#[cfg(windows)]
+mod app {
+    use crate::wsl::Wsl;
+    use crate::{setup, start, window};
+    use clap::{Parser, Subcommand};
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE};
+
+    #[derive(Parser)]
+    #[command(name = "winarny")]
+    struct Args {
+        #[command(subcommand)]
+        what: Option<What>,
+        /// The WSL distro to use.
+        #[arg(long, global = true, default_value = "winarny-arch")]
+        distro: String,
+        /// For tests: a program in place of wsl.exe.
+        #[arg(long, global = true, hide = true)]
+        wsl: Option<std::path::PathBuf>,
+    }
+
+    #[derive(Subcommand)]
+    enum What {
+        /// Install what is missing.
+        Setup,
+        /// Say what is missing.
+        Check,
+        /// Run the desktop.
+        Start(start::Options),
+        /// Show a desktop that runs already.
+        #[command(disable_help_flag = true)]
+        Show,
+    }
+
+    fn result(r: anyhow::Result<i32>) -> i32 {
+        r.unwrap_or_else(|e| {
+            println!("Error: {e:#}");
+            1
+        })
+    }
+
+    pub fn main() -> i32 {
+        let mut args = std::env::args_os();
+        if args.len() > 1 {
+            // SAFETY: plain calls. Started from a console, this should be
+            // heard there, unless its output goes elsewhere.
+            unsafe {
+                if GetStdHandle(STD_OUTPUT_HANDLE).is_ok_and(|h| h.is_invalid() || h.0.is_null()) {
+                    let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+                }
+            }
+        }
+        if std::env::args_os().nth(1).is_some_and(|a| a == "show") {
+            args.next();
+            return result(winarny_host::run(args).map(|()| 0));
+        }
+        let args = Args::parse();
+        let wsl = Wsl::new(args.distro, args.wsl);
+        match args.what {
+            None => match window::main(wsl) {
+                Ok(()) => 0,
+                Err(e) => {
+                    window::complain(&format!("{e:#}"));
+                    1
+                }
+            },
+            Some(What::Start(options)) => result(start::run(&wsl, &options)),
+            Some(What::Setup) => result(setup::run(&wsl).map(|()| {
+                println!("> Ready");
+                0
+            })),
+            Some(What::Check) => {
+                match setup::check(&wsl) {
+                    setup::Check::Ready(_) => println!("Everything is there."),
+                    setup::Check::Cannot(why) => println!("Error: {why}"),
+                    setup::Check::Needs(all) => {
+                        all.iter().for_each(|n| println!("It's necessary to {}.", n.describe()))
+                    }
+                }
+                0
+            }
+            Some(What::Show) => 1, // handled above
+        }
+    }
+}

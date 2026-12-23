@@ -1,0 +1,532 @@
+//! The window with the button.
+
+use crate::setup::{Check, Need, check};
+use crate::start::{NEEDS_SETUP, reason};
+use crate::wsl::{NO_CONSOLE, Wsl};
+use anyhow::{Context, Result};
+use std::cell::RefCell;
+use std::fs::File;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::sync::mpsc::{Receiver, channel};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_FLAGS, ODS_FOCUS, ODS_SELECTED};
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, PCWSTR, w};
+
+const CLASS: PCWSTR = w!("winarny-launcher");
+/// The desktop's own window.
+const DESKTOP: PCWSTR = w!("winarny");
+
+const START: usize = 1; // also what Enter presses
+const FULLSCREEN: usize = 10;
+const FIREFOX: usize = 11;
+const MICROPHONE: usize = 12;
+
+/// Red, green and blue as Windows wants them.
+const fn color(rgb: u32) -> COLORREF {
+    COLORREF((rgb & 0xff) << 16 | rgb & 0xff00 | rgb >> 16)
+}
+const BACK: COLORREF = color(0x15171d);
+const RAISED: COLORREF = color(0x252932);
+const ACCENT: COLORREF = color(0x2f6fed);
+const ACCENT_DOWN: COLORREF = color(0x2459c4);
+const BRIGHT: COLORREF = color(0xf4f6fa);
+const DIM: COLORREF = color(0xaab1c0);
+const WRONG: COLORREF = color(0xff9b8f);
+
+enum State {
+    Idle,
+    /// Something has to be installed first.
+    Lacking(Vec<Need>),
+    Installing(Child),
+    Starting(Child),
+    Running(Child),
+    Failed(String),
+}
+struct Launcher {
+    window: HWND,
+    start: HWND,
+    fullscreen: HWND,
+    firefox: HWND,
+    microphone: HWND,
+    wsl: Wsl,
+    folder: PathBuf,
+    /// What a look at what is installed will find.
+    checked: Option<Receiver<Check>>,
+    state: State,
+    note: &'static str,
+    step: String,
+    full: bool,
+    fox: bool,
+    mic: bool,
+    fonts: [HFONT; 3], // title, button, text
+}
+
+thread_local! {
+    static LAUNCHER: RefCell<Option<Launcher>> = const { RefCell::new(None) };
+}
+
+pub fn complain(what: &str) {
+    // SAFETY: the texts live across the call.
+    unsafe { MessageBoxW(None, &HSTRING::from(what), w!("Winarny"), MB_ICONERROR) };
+}
+
+impl Launcher {
+    fn log(&self) -> PathBuf {
+        self.folder.join("log.txt")
+    }
+    fn settings(&self) -> PathBuf {
+        self.folder.join("settings.txt")
+    }
+
+    /// Runs this program again to do something, with a log.
+    fn spawn(&self, args: &[&str]) -> Result<Child> {
+        std::fs::create_dir_all(&self.folder)?;
+        let out = File::create(self.log())?;
+        let mut command = Command::new(std::env::current_exe()?);
+        command.args(args).args(["--distro", &self.wsl.distro]);
+        if !self.wsl.real {
+            command.arg("--wsl").arg(&self.wsl.exe);
+        }
+        command
+            .stdin(std::process::Stdio::null())
+            .stderr(out.try_clone()?)
+            .stdout(out)
+            .creation_flags(NO_CONSOLE);
+        command.spawn().context("starting winarny.exe again")
+    }
+
+    fn begin(&mut self) -> Result<State> {
+        if matches!(self.state, State::Lacking(_)) {
+            return Ok(State::Installing(self.spawn(&["setup"])?));
+        }
+        let mut args = vec!["start"];
+        if self.full {
+            args.push("--fullscreen");
+        }
+        if self.fox {
+            args.extend(["--run", "firefox"]);
+        }
+        if !self.mic {
+            args.push("--no-microphone");
+        }
+        Ok(State::Starting(self.spawn(&args)?))
+    }
+
+    /// Looks what is installed, which takes a moment.
+    fn check(&mut self) {
+        let (wsl, (tell, checked)) = (self.wsl.clone(), channel());
+        std::thread::spawn(move || tell.send(check(&wsl)));
+        self.checked = Some(checked);
+    }
+
+    fn busy(&self) -> bool {
+        matches!(
+            self.state,
+            State::Installing(_) | State::Starting(_) | State::Running(_)
+        )
+    }
+
+    fn read_log(&self) -> String {
+        String::from_utf8_lossy(&std::fs::read(self.log()).unwrap_or_default()).into_owned()
+    }
+    fn press_start(&mut self) {
+        if self.busy() {
+            return;
+        }
+        self.state = self.begin().unwrap_or_else(|e| State::Failed(format!("{e:#}")));
+        self.refresh();
+    }
+
+    fn toggle(&mut self, which: usize) {
+        let choice = match which {
+            FULLSCREEN => &mut self.full,
+            FIREFOX => &mut self.fox,
+            _ => &mut self.mic,
+        };
+        *choice = !*choice;
+        // Not worth a message if it can't be kept.
+        let _ = std::fs::create_dir_all(&self.folder);
+        let kept = format!(
+            "fullscreen={}\nfirefox={}\nmicrophone={}\n",
+            self.full, self.fox, self.mic
+        );
+        let _ = std::fs::write(self.settings(), kept);
+        self.refresh();
+    }
+
+    /// Looks how far the desktop is. Gives what to do with our window.
+    fn look(&mut self) -> Option<SHOW_WINDOW_CMD> {
+        if let Some(found) = self.checked.as_ref().and_then(|c| c.try_recv().ok()) {
+            self.checked = None;
+            if !self.busy() {
+                self.state = match found {
+                    Check::Ready(_) => return None,
+                    Check::Needs(all) => State::Lacking(all),
+                    Check::Cannot(why) => State::Failed(why),
+                };
+                self.refresh();
+            }
+        }
+        let installing = matches!(self.state, State::Installing(_));
+        let (State::Installing(child) | State::Starting(child) | State::Running(child)) = &mut self.state else {
+            return None;
+        };
+        if let Some(status) = child.try_wait().ok().flatten() {
+            self.state = if status.success() {
+                self.note = if installing {
+                    "Everything is installed. Press the button to start."
+                } else {
+                    "The desktop was closed."
+                };
+                State::Idle
+            } else if status.code() == Some(NEEDS_SETUP) {
+                self.check();
+                State::Idle
+            } else {
+                State::Failed(reason(&self.read_log()))
+            };
+            self.refresh();
+            return Some(SW_RESTORE);
+        }
+        if installing {
+            self.show_progress();
+            return None;
+        } // SAFETY: looks for a window by its class.
+        let desktop = unsafe { FindWindowW(DESKTOP, None) }.ok()?;
+        if !matches!(self.state, State::Starting(_)) {
+            return None;
+        }
+        if let State::Starting(child) = std::mem::replace(&mut self.state, State::Idle) {
+            self.state = State::Running(child);
+        }
+        self.refresh();
+        // Ours was in front if the button was just pressed, so it may
+        // pass that on. SAFETY: any window handle will do.
+        let _ = unsafe { SetForegroundWindow(desktop) };
+        Some(SW_SHOWMINNOACTIVE)
+    }
+
+    /// Shows the newest step in the log.
+    fn show_progress(&mut self) {
+        let log = self.read_log();
+        let step = log
+            .lines()
+            .rev()
+            .find_map(|l| l.strip_prefix("> "))
+            .unwrap_or("Starting")
+            .to_owned();
+        if step != self.step {
+            self.step = step;
+            // SAFETY: our own window.
+            let _ = unsafe { InvalidateRect(Some(self.window), None, true) };
+        }
+    }
+
+    fn refresh(&self) {
+        let start = match self.state {
+            State::Lacking(_) => "Install",
+            State::Installing(_) => "Installing…",
+            State::Starting(_) => "Starting…",
+            State::Running(_) => "Running",
+            _ => "Start desktop",
+        };
+        let on = |on| if on { "on" } else { "off" };
+        // SAFETY: our own windows, on their own thread.
+        unsafe {
+            let _ = SetWindowTextW(self.start, &HSTRING::from(start));
+            let text = format!("Full screen: {}", on(self.full));
+            let _ = SetWindowTextW(self.fullscreen, &HSTRING::from(text));
+            let text = format!("Open Firefox: {}", on(self.fox));
+            let _ = SetWindowTextW(self.firefox, &HSTRING::from(text));
+            let text = format!("Microphone: {}", on(self.mic));
+            let _ = SetWindowTextW(self.microphone, &HSTRING::from(text));
+            let free = !self.busy();
+            for button in [self.start, self.fullscreen, self.microphone, self.firefox] {
+                let _ = EnableWindow(button, free);
+                let _ = InvalidateRect(Some(button), None, true);
+            }
+            if free && GetForegroundWindow() == self.window {
+                let _ = SetFocus(Some(self.start));
+            }
+            let _ = InvalidateRect(Some(self.window), None, true);
+        }
+    }
+
+    fn status(&self) -> (String, COLORREF) {
+        match &self.state {
+            State::Idle => (self.note.into(), DIM),
+            State::Lacking(all) => {
+                let all: Vec<_> = all.iter().map(Need::describe).collect();
+                (
+                    format!("Before the first start this has to {}.", all.join(", and ")),
+                    BRIGHT,
+                )
+            }
+            State::Installing(_) => (format!("{}\nYou can go on working meanwhile.", self.step), DIM),
+            State::Starting(_) => ("Starting Linux. This takes a few seconds.".into(), DIM),
+            State::Running(_) => ("The desktop is running.".into(), DIM),
+            State::Failed(why) => (format!("{why}\nMore in {}", self.log().display()), WRONG),
+        }
+    }
+
+    fn scale(&self, at: i32) -> i32 {
+        // SAFETY: our own window.
+        at * unsafe { GetDpiForWindow(self.window) } as i32 / 96
+    }
+
+    fn area(&self, [x, y, width, height]: [i32; 4]) -> RECT {
+        RECT {
+            left: self.scale(x),
+            top: self.scale(y),
+            right: self.scale(x + width),
+            bottom: self.scale(y + height),
+        }
+    }
+
+    fn paint(&self) {
+        let mut paint = PAINTSTRUCT::default();
+        // SAFETY: between Begin and End the drawing context is valid, and
+        // the fonts last as long as the window.
+        unsafe {
+            let dc = BeginPaint(self.window, &mut paint);
+            SetBkMode(dc, TRANSPARENT);
+            let (status, tone) = self.status();
+            let hint = "Win+Shift+Q closes the desktop and everything open in it.\nCtrl+Alt+Home goes back to Windows and leaves it running.";
+            for (text, font, color, area, format) in [
+                ("Winarny", 0, BRIGHT, [28, 20, 404, 36], DT_SINGLELINE),
+                (&*status, 2, tone, [28, 60, 404, 58], DT_WORDBREAK | DT_END_ELLIPSIS),
+                (hint, 2, DIM, [28, 250, 404, 42], DT_WORDBREAK),
+            ] {
+                SelectObject(dc, self.fonts[font].into());
+                SetTextColor(dc, color);
+                let mut text: Vec<u16> = text.encode_utf16().collect();
+                DrawTextW(dc, &mut text, &mut self.area(area), format | DT_NOPREFIX);
+            }
+            let _ = EndPaint(self.window, &paint);
+        }
+    }
+
+    fn draw_button(&self, item: &DRAWITEMSTRUCT) {
+        let id = item.CtlID as usize;
+        let has = |flag: ODS_FLAGS| item.itemState.0 & flag.0 != 0;
+        let (off, down) = (has(ODS_DISABLED), has(ODS_SELECTED));
+        let lit = match id {
+            FULLSCREEN => self.full,
+            FIREFOX => self.fox,
+            MICROPHONE => self.mic,
+            _ => false,
+        };
+        let fill = match (id, off, down) {
+            (START, false, false) => ACCENT,
+            (START, false, true) => ACCENT_DOWN,
+            _ => RAISED,
+        };
+        let edge = if has(ODS_FOCUS) && !off {
+            BRIGHT
+        } else if lit && !off {
+            ACCENT
+        } else {
+            fill
+        };
+        let (dc, mut area) = (item.hDC, item.rcItem);
+        let round = self.scale(12);
+        // SAFETY: Windows gave the drawing context for this; what is made
+        // here is deselected before it is deleted.
+        unsafe {
+            let back = CreateSolidBrush(BACK);
+            FillRect(dc, &area, back);
+            let _ = DeleteObject(back.into());
+            let (brush, pen) = (CreateSolidBrush(fill), CreatePen(PS_INSIDEFRAME, self.scale(2), edge));
+            let old = (SelectObject(dc, brush.into()), SelectObject(dc, pen.into()));
+            let _ = RoundRect(dc, area.left, area.top, area.right, area.bottom, round, round);
+            SelectObject(dc, old.0);
+            SelectObject(dc, old.1);
+            let _ = DeleteObject(brush.into());
+            let _ = DeleteObject(pen.into());
+            let mut text = [0; 64];
+            let n = GetWindowTextW(item.hwndItem, &mut text) as usize;
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, if off { DIM } else { BRIGHT });
+            let old = SelectObject(dc, self.fonts[if id == START { 1 } else { 2 }].into());
+            DrawTextW(dc, &mut text[..n], &mut area, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(dc, old);
+        }
+    }
+}
+
+fn with<T>(f: impl FnOnce(&mut Launcher) -> T) -> Option<T> {
+    // Windows may call back in the middle of a call of ours; what it then
+    // asks for comes again, or is Windows' to answer.
+    LAUNCHER.with(|l| l.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match message {
+        WM_COMMAND => {
+            match w.0 & 0xffff {
+                START => _ = with(Launcher::press_start),
+                which @ (FULLSCREEN | FIREFOX | MICROPHONE) => _ = with(|l| l.toggle(which)),
+                _ => {}
+            }
+            return LRESULT(0);
+        }
+        WM_TIMER => {
+            if let Some(Some(show)) = with(Launcher::look) {
+                // SAFETY: our own window.
+                let _ = unsafe { ShowWindow(window, show) };
+            }
+            return LRESULT(0);
+        }
+        WM_PAINT => {
+            if LAUNCHER.with(|l| l.try_borrow().is_ok_and(|l| l.as_ref().map(Launcher::paint).is_some())) {
+                return LRESULT(0);
+            }
+        }
+        WM_DRAWITEM => {
+            // SAFETY: for this message Windows passes a live DRAWITEMSTRUCT.
+            let item = unsafe { &*(l.0 as *const DRAWITEMSTRUCT) };
+            // Skipped in the middle of `refresh`, which asks for it again.
+            with(|l| l.draw_button(item));
+            return LRESULT(1);
+        }
+        WM_DESTROY => {
+            // SAFETY: ends this thread's message loop.
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    // SAFETY: passes on what Windows gave us.
+    unsafe { DefWindowProcW(window, message, w, l) }
+}
+
+pub fn main(wsl: Wsl) -> Result<()> {
+    // SAFETY: Win32 calls whose arguments live across them; the window
+    // procedure is a plain function.
+    unsafe {
+        // A second start shows the first one's window.
+        if let Ok(first) = FindWindowW(CLASS, None) {
+            let _ = ShowWindow(first, SW_RESTORE);
+            let _ = SetForegroundWindow(first);
+            return Ok(());
+        }
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        let own = std::env::var_os("LOCALAPPDATA").context("no folder for settings")?;
+        let module: HINSTANCE = GetModuleHandleW(None)?.into();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(on_message),
+            hInstance: module,
+            lpszClassName: CLASS,
+            hIcon: LoadIconW(Some(module), PCWSTR(1 as _)).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hbrBackground: CreateSolidBrush(BACK),
+            ..Default::default()
+        };
+        anyhow::ensure!(RegisterClassW(&class) != 0, "no window class");
+        let dpi = GetDpiForSystem();
+        let scale = |v: i32| v * dpi as i32 / 96;
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        let mut size = RECT {
+            right: scale(460),
+            bottom: scale(308),
+            ..Default::default()
+        };
+        AdjustWindowRectExForDpi(&mut size, style, false, WS_EX_CONTROLPARENT, dpi)?;
+        let (width, height) = (size.right - size.left, size.bottom - size.top);
+        let window = CreateWindowExW(
+            WS_EX_CONTROLPARENT,
+            CLASS,
+            w!("Winarny"),
+            style,
+            (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
+            (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
+            width,
+            height,
+            None,
+            None,
+            Some(module),
+            None,
+        )?;
+        let dark = 1i32;
+        let _ = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), 4);
+        let font = |size: i32, weight: i32| {
+            CreateFontW(
+                -scale(size),
+                0,
+                0,
+                0,
+                weight,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                0,
+                w!("Segoe UI"),
+            )
+        };
+        let button = |id: usize, [x, y, width, height]: [i32; 4]| {
+            CreateWindowExW(
+                Default::default(),
+                w!("BUTTON"),
+                None,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+                scale(x),
+                scale(y),
+                scale(width),
+                scale(height),
+                Some(window),
+                Some(HMENU(id as _)),
+                Some(module),
+                None,
+            )
+        };
+        let mut launcher = Launcher {
+            window,
+            start: button(START, [28, 124, 404, 60])?,
+            fullscreen: button(FULLSCREEN, [28, 196, 128, 40])?,
+            microphone: button(MICROPHONE, [166, 196, 128, 40])?,
+            firefox: button(FIREFOX, [304, 196, 128, 40])?,
+            wsl,
+            folder: PathBuf::from(own).join("winarny"),
+            checked: None,
+            step: String::new(),
+            state: State::Idle,
+            note: "Arch Linux with Hyprland, in a window of its own.",
+            full: true,
+            fox: false,
+            mic: true,
+            fonts: [font(24, 600), font(18, 600), font(14, 400)],
+        };
+        if let Ok(kept) = std::fs::read_to_string(launcher.settings()) {
+            launcher.full = !kept.contains("fullscreen=false");
+            launcher.fox = kept.contains("firefox=true");
+            launcher.mic = !kept.contains("microphone=false");
+        }
+        launcher.check();
+        launcher.refresh();
+        let start = launcher.start;
+        LAUNCHER.set(Some(launcher));
+        SetTimer(Some(window), 1, 150, None);
+        let _ = ShowWindow(window, SW_SHOWNORMAL);
+        let _ = SetFocus(Some(start));
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            if !IsDialogMessageW(window, &message).as_bool() {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+    }
+    Ok(())
+}

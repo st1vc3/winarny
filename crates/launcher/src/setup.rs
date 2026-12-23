@@ -1,0 +1,440 @@
+//! Finds out what the desktop needs that isn't there yet, and installs it:
+//! WSL, an Arch Linux of its own, and the programs in there. The user's other
+//! distros are left alone.
+
+use crate::wsl::{RESTART, Wsl, cannot_run_linux, explain, version};
+use anyhow::{Context, Result, bail, ensure};
+use std::path::Path;
+
+/// Older ones have a Linux without what locks the video decoder in.
+const OLDEST: (u32, u32, u32) = (2, 7, 0);
+
+const PROGRAMS: &str = "hyprland labwc mesa foot fuzzel waybar acl pipewire pipewire-pulse wireplumber libpulse libva \
+     libxkbcommon dbus iproute2 kmod xorg-xwayland ttf-dejavu firefox fastfetch git thunar gvfs tumbler";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Need {
+    Wsl,
+    NewerWsl,
+    Arch,
+    Programs(usize),
+    User,
+}
+
+impl Need {
+    pub fn describe(&self) -> String {
+        match self {
+            Need::Wsl => "turn on WSL, for which Windows asks your permission".into(),
+            Need::NewerWsl => "update WSL, which closes all Linux programs that are open".into(),
+            Need::Arch => "install Arch Linux with the desktop and Firefox (about 500 MB to download)".into(),
+            Need::Programs(1) => "install a Linux program that is missing".into(),
+            Need::Programs(n) => format!("install {n} Linux programs that are missing"),
+            Need::User => "add a Linux user for the desktop".into(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Check {
+    /// With the mark of our own files in there.
+    Ready(String),
+    Needs(Vec<Need>),
+    Cannot(String),
+}
+
+/// What was found out so far.
+#[derive(Default)]
+struct Facts {
+    nvidia: bool,
+    version: Option<(u32, u32, u32)>,
+    distros: Vec<String>,
+    /// What the distro said, or why it said nothing.
+    inside: Option<Result<String, String>>,
+}
+
+fn diagnose(facts: &Facts, distro: &str) -> Check {
+    if !facts.nvidia {
+        return Check::Cannot("This needs an NVIDIA graphics card with a current driver.".into());
+    }
+    let arch = facts.distros.iter().any(|d| d.eq_ignore_ascii_case(distro));
+    let mut needs = Vec::new();
+    match facts.version {
+        None => needs.push(Need::Wsl),
+        Some(v) if v < OLDEST => needs.push(Need::NewerWsl),
+        _ => {}
+    }
+    if !arch {
+        needs.push(Need::Arch);
+    }
+    if !needs.is_empty() {
+        return Check::Needs(needs);
+    }
+    let text = match &facts.inside {
+        Some(Ok(text)) => text,
+        Some(Err(text)) if cannot_run_linux(text) => return Check::Needs(vec![Need::Wsl]),
+        Some(Err(text)) => return Check::Cannot(format!("{distro} doesn't start: {}", explain(text))),
+        None => return Check::Cannot(format!("{distro} says nothing.")),
+    };
+    let value = |name: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+            .unwrap_or("")
+            .trim()
+    };
+    if value("arch") != "yes" {
+        return Check::Cannot(format!("The WSL distro {distro} isn't an Arch Linux."));
+    }
+    if value("encoder") != "yes" {
+        return Check::Cannot("Linux can't use the NVIDIA card. Update its driver in Windows.".into());
+    }
+    match value("missing").split_whitespace().count() {
+        0 => {}
+        n => needs.push(Need::Programs(n)),
+    }
+    if value("user").is_empty() {
+        needs.push(Need::User);
+    }
+    if needs.is_empty() {
+        Check::Ready(value("files").into())
+    } else {
+        Check::Needs(needs)
+    }
+}
+
+pub fn check(wsl: &Wsl) -> Check {
+    match gather(wsl) {
+        Ok(facts) => diagnose(&facts, &wsl.distro),
+        Err(e) => Check::Cannot(format!("{e:#}")),
+    }
+}
+
+fn gather(wsl: &Wsl) -> Result<Facts> {
+    let system = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into());
+    let mut facts = Facts {
+        nvidia: Path::new(&system).join(r"System32\nvEncodeAPI64.dll").exists(),
+        ..Facts::default()
+    };
+    if !facts.nvidia || !wsl.exe.exists() {
+        return Ok(facts);
+    }
+    let out = wsl.ask(&["--version"])?;
+    facts.version = version(&out.text).filter(|_| out.fine);
+    if facts.version.is_none() {
+        return Ok(facts);
+    }
+    facts.distros = distros(wsl)?;
+    if facts.distros.iter().any(|d| d.eq_ignore_ascii_case(&wsl.distro)) {
+        let script = format!(
+            "export LC_ALL=C
+             [ -e /etc/arch-release ] && echo arch=yes
+             [ -e /usr/lib/wsl/lib/libnvidia-encode.so.1 ] && echo encoder=yes
+             echo missing=$(pacman -T {PROGRAMS} < /dev/null)
+             echo user=$(getent passwd 1000)
+             echo files=$(cat /usr/lib/winarny/mark 2> /dev/null)
+             exit 0\n"
+        );
+        let out = Wsl::run(wsl.inside().args(["/bin/sh", "-s"]), script.as_bytes(), |_| {})?;
+        facts.inside = Some(if out.fine { Ok(out.text) } else { Err(out.text) });
+    }
+    Ok(facts)
+}
+
+/// Their names, the default one first. Fails quietly without any.
+fn distros(wsl: &Wsl) -> Result<Vec<String>> {
+    let out = wsl.ask(&["--list", "--quiet"])?;
+    Ok(if out.fine {
+        out.text.lines().map(str::to_owned).collect()
+    } else {
+        Vec::new()
+    })
+}
+
+fn say(what: &str) {
+    println!("> {what}");
+}
+
+/// Installs all that is missing, and tells how it goes on lines that begin
+/// with ">".
+pub fn run(wsl: &Wsl) -> Result<()> {
+    let mut before = None;
+    loop {
+        let need = match check(wsl) {
+            Check::Ready(_) => return Ok(()),
+            Check::Cannot(why) => bail!(why),
+            Check::Needs(all) => all.into_iter().next().context("nothing to do")?,
+        };
+        if before.as_ref() == Some(&need) {
+            ensure!(need != Need::Wsl, RESTART);
+            bail!("It's still necessary to {}.", need.describe());
+        }
+        match &need {
+            Need::Wsl => {
+                say("Turning on WSL. Windows asks for your permission.");
+                elevated(wsl, "--install --no-distribution")?;
+            }
+            Need::NewerWsl => {
+                say("Updating WSL. Windows may ask for your permission.");
+                let out = Wsl::run(wsl.command().arg("--update"), b"", |l| println!("{l}"))?;
+                ensure!(out.fine, "updating WSL: {}", explain(&out.text));
+            }
+            Need::Arch => install_arch(wsl)?,
+            Need::Programs(_) | Need::User => furnish(wsl)?,
+        }
+        before = Some(need);
+    }
+}
+
+fn install_arch(wsl: &Wsl) -> Result<()> {
+    say("Downloading Arch Linux");
+    let default = distros(wsl)?.into_iter().next();
+    let args = ["--install", "archlinux", "--name", &wsl.distro, "--no-launch"];
+    let out = Wsl::run(wsl.command().args(args), b"", |l| println!("{l}"))?;
+    ensure!(out.fine, "{}", explain(&out.text));
+    // The user's own choice stays, whatever WSL makes of a new one.
+    if let Some(default) = default
+        && distros(wsl)?.first() != Some(&default)
+    {
+        wsl.ask(&["--set-default", &default])?;
+    }
+    furnish(wsl)?;
+    // It reads who the usual user is when it starts.
+    wsl.ask(&["--terminate", &wsl.distro])?;
+    Ok(())
+}
+
+/// A name that Linux takes, like the one in Windows.
+fn user_name(windows: &str) -> String {
+    let name: String = windows
+        .to_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(30)
+        .collect();
+    let taken = [
+        "root", "bin", "daemon", "mail", "ftp", "http", "nobody", "dbus", "git", "avahi", "polkitd", "rtkit",
+    ];
+    if name.starts_with(|c: char| c.is_ascii_lowercase()) && !taken.contains(&&*name) {
+        name
+    } else {
+        "winarny".into()
+    }
+}
+
+/// Puts the programs and the user into the distro. Does no harm if they are
+/// there already.
+fn furnish(wsl: &Wsl) -> Result<()> {
+    say("Installing the desktop. This takes a few minutes.");
+    let name = user_name(&std::env::var("USERNAME").unwrap_or_default());
+    let script = format!(
+        "set -e
+export LC_ALL=C.UTF-8 # what it says is read below
+if ! pacman-key --list-keys > /dev/null 2>&1; then
+    echo '> Preparing the keys that packages are checked with'
+    pacman-key --init < /dev/null
+    pacman-key --populate < /dev/null
+fi
+if [ -n \"$(pacman -T {PROGRAMS})\" ]; then
+    # Arch only works if all of it is of the same age. So this adds what is
+    # missing at the age of the rest, and updates all only if that is gone
+    # from the servers, or on a new Arch.
+    add='--noconfirm --needed --noprogressbar {PROGRAMS}'
+    [ -e /var/lib/pacman/sync/extra.db ] && pacman -S $add < /dev/null || pacman -Syu $add < /dev/null
+fi
+echo '> Finishing'
+if ! getent passwd 1000 > /dev/null; then
+    useradd --create-home --uid 1000 {name}
+    if ! grep -q '^\\[user\\]' /etc/wsl.conf 2> /dev/null; then
+        printf '\\n[user]\\ndefault={name}\\n' >> /etc/wsl.conf
+    fi
+fi
+usermod --append --groups input,render,video \"$(getent passwd 1000 | cut -d: -f1)\"
+"
+    );
+    wsl.script(&script, |line| {
+        println!("{line}");
+        // "installing firefox..." says best how far it is.
+        if let Some(what) = line.strip_prefix("installing ") {
+            say(&format!("Installing {}", what.trim_end_matches('.')));
+        } else if line.starts_with("Total Download Size") {
+            say(&format!(
+                "Downloading the desktop ({})",
+                line.rsplit(':').next().unwrap_or("").trim()
+            ));
+        }
+    })
+    .context("installing the desktop")?;
+    say("Setting up the language");
+    set_language(wsl)
+}
+
+/// The Linux name of a language like en-GB, if it has a region.
+fn language(windows: &str) -> Option<String> {
+    let mut parts = windows.split('-');
+    let (first, region) = (parts.next()?, parts.next_back()?);
+    let fine = (2..=3).contains(&first.len())
+        && first.bytes().all(|b| b.is_ascii_lowercase())
+        && region.len() == 2
+        && region.bytes().all(|b| b.is_ascii_uppercase());
+    fine.then(|| format!("{first}_{region}"))
+}
+
+/// The language that Windows itself is shown in.
+fn windows_language() -> Option<String> {
+    use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName, MAX_LOCALE_NAME};
+    let mut name = [0; MAX_LOCALE_NAME as usize];
+    // SAFETY: plain calls; the buffer is a local.
+    let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage().into(), Some(&mut name), 0) };
+    language(&String::from_utf16_lossy(&name[..usize::try_from(n - 1).ok()?]))
+}
+
+/// Sets up the language in the distro, which does no harm if it is there
+/// already. Runs once for each version, so that older installations get it.
+pub fn set_language(wsl: &Wsl) -> Result<()> {
+    let wanted = windows_language().unwrap_or_default();
+    let script = format!(
+        r#"set -e
+# The language of Windows, and the one that WSL asks for. Arch has none at first.
+export LC_ALL=C
+usual=en_US new=
+for l in en_US "{wanted}" "${{LANG%%.*}}"; do
+    case $l in ""|C|POSIX|*[!a-zA-Z_]*) continue;; esac
+    [ -e "/usr/share/i18n/locales/$l" ] || continue
+    [ "$l" != "{wanted}" ] || usual=$l
+    ! locale -a | grep -qx "$l.utf8" || continue
+    new=1
+    grep -q "^$l.UTF-8 UTF-8" /etc/locale.gen 2> /dev/null || echo "$l.UTF-8 UTF-8" >> /etc/locale.gen
+done
+[ -z "$new" ] || locale-gen < /dev/null
+# One that the user chose stays.
+case $(sed -n "s/^LANG=//p" /etc/locale.conf 2> /dev/null | tr -d "\"'") in ""|C|C.*|POSIX)
+    [ ! -e /etc/locale.conf ] || sed -i "/^LANG=/d" /etc/locale.conf
+    echo "LANG=$usual.UTF-8" >> /etc/locale.conf
+esac
+"#
+    );
+    wsl.script(&script, |_| {}).context("setting up the language")?;
+    Ok(())
+}
+
+/// Runs wsl.exe as administrator, for which Windows asks the user.
+fn elevated(wsl: &Wsl, args: &str) -> Result<()> {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::core::{HSTRING, PCWSTR, w};
+    if !wsl.real {
+        let args: Vec<_> = args.split(' ').collect();
+        let out = wsl.ask(&args)?;
+        ensure!(out.fine, "{}", explain(&out.text));
+        return Ok(());
+    }
+    let (file, args) = (HSTRING::from(wsl.exe.as_path()), HSTRING::from(args));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        nShow: 1,
+        ..Default::default()
+    };
+    let mut code = 0;
+    // SAFETY: the texts outlive the call; the handle is ours to close.
+    unsafe {
+        if let Err(e) = ShellExecuteExW(&mut info) {
+            ensure!(
+                e.code() != ERROR_CANCELLED.to_hresult(),
+                "Windows needs your permission to turn on WSL."
+            );
+            return Err(e).context("turning on WSL");
+        }
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let asked = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        asked?;
+    }
+    const NEEDS_RESTART: u32 = 3010;
+    ensure!(code != NEEDS_RESTART, RESTART);
+    ensure!(code == 0, "turning on WSL failed ({code:#x})");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(inside: &str) -> Facts {
+        Facts {
+            nvidia: true,
+            version: Some((2, 7, 14)),
+            distros: vec!["NixOS".into(), "winarny-arch".into()],
+            inside: Some(Ok(inside.into())),
+        }
+    }
+    const GOOD: &str = "arch=yes\nencoder=yes\nmissing=\nuser=me:x:1000:\nfiles=abc\n";
+
+    #[test]
+    fn what_is_missing_is_found() {
+        let name = "winarny-arch";
+        assert_eq!(diagnose(&facts(GOOD), name), Check::Ready("abc".into()));
+        let nothing = Facts {
+            nvidia: true,
+            ..Facts::default()
+        };
+        assert_eq!(diagnose(&nothing, name), Check::Needs(vec![Need::Wsl, Need::Arch]));
+        let old = Facts {
+            version: Some((2, 5, 9)),
+            ..facts(GOOD)
+        };
+        assert_eq!(diagnose(&old, name), Check::Needs(vec![Need::NewerWsl]));
+        assert_eq!(diagnose(&facts(GOOD), "other"), Check::Needs(vec![Need::Arch]));
+        let bare = GOOD
+            .replace("missing=", "missing=firefox mesa")
+            .replace("me:x:1000:", "");
+        assert_eq!(
+            diagnose(&facts(&bare), name),
+            Check::Needs(vec![Need::Programs(2), Need::User])
+        );
+    }
+
+    #[test]
+    fn what_cannot_work_is_said() {
+        let name = "winarny-arch";
+        assert!(matches!(diagnose(&Facts::default(), name), Check::Cannot(_)));
+        assert!(matches!(
+            diagnose(&facts(&GOOD.replace("encoder=yes", "")), name),
+            Check::Cannot(_)
+        ));
+        assert!(matches!(
+            diagnose(&facts(&GOOD.replace("arch=yes", "")), name),
+            Check::Cannot(_)
+        ));
+        let failed = |text: &str| Facts {
+            inside: Some(Err(text.into())),
+            ..facts("")
+        };
+        assert_eq!(
+            diagnose(&failed("x/HCS_E_HYPERV_NOT_INSTALLED"), name),
+            Check::Needs(vec![Need::Wsl])
+        );
+        assert!(matches!(diagnose(&failed("disk not found"), name), Check::Cannot(_)));
+    }
+
+    #[test]
+    fn languages_get_their_linux_name() {
+        assert_eq!(language("en-GB").as_deref(), Some("en_GB"));
+        assert_eq!(language("sr-Latn-RS").as_deref(), Some("sr_RS"));
+        for none in ["", "en", "en-150", "x\"-GB", "en-gb"] {
+            assert_eq!(language(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn user_names_suit_linux() {
+        assert_eq!(user_name("Anna"), "anna");
+        assert_eq!(user_name("Ana Maria-2"), "anamaria2");
+        assert_eq!(user_name("Žiga"), "iga");
+        assert_eq!(user_name("7of9"), "winarny");
+        assert_eq!(user_name("root"), "winarny");
+    }
+}
