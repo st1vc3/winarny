@@ -1,0 +1,8 @@
+[package]
+name = "winarny-sys"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Rust definitions of the C interfaces for graphics and video that winarny uses"
+[lints]
+workspace = true
