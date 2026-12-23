@@ -42,7 +42,8 @@ hl.config({
 })
 
 hl.on("hyprland.start", function()
-    hl.exec_cmd("waybar")
+    -- Your own settings for the bar go first.
+    hl.exec_cmd("ls ~/.config/waybar/config* > /dev/null 2>&1 && exec waybar || exec waybar -c /usr/lib/winarny/waybar.jsonc")
 end)
 
 local super = "SUPER"

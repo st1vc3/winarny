@@ -1,0 +1,29 @@
+// The status bar: Waybar's standard settings, except for what is here. Not
+// used if you have your own in ~/.config/waybar.
+{
+    "include": ["/etc/xdg/waybar/config.jsonc"],
+    // Without "mpd", a music player that isn't installed.
+    "modules-right": [
+        "idle_inhibitor",
+        "pulseaudio",
+        "network",
+        "power-profiles-daemon",
+        "cpu",
+        "memory",
+        "temperature",
+        "backlight",
+        "keyboard-state",
+        "sway/language",
+        "battery",
+        "battery#bat2",
+        "clock",
+        "tray",
+        "custom/power"
+    ],
+    // The standard has a game controller's number for the cable's icon.
+    "network": {
+        "format-ethernet": "{ipaddr}/{cidr} \udb80\ude00",
+        "tooltip-format": "{ifname} via {gwaddr} \udb80\ude00",
+        "format-linked": "{ifname} (No IP) \udb80\ude00"
+    }
+}

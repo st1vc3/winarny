@@ -6,11 +6,11 @@ O=$(mktemp -d); WIN="env CARGO_TARGET_DIR=$WINARNY_HOME/target-win WINARNY_FILES
 T="--target x86_64-pc-windows-gnu"; B=$CARGO_TARGET_DIR/release
 pack() { # the Linux programs, as they will be in /usr/lib/winarny
     P=$O/pack; mkdir "$P" &&
-        cp "$B/winarny-session" "$B/winarny-agent" "$B/winarny-video" linux/hyprland.lua "$P" &&
+        cp "$B/winarny-session" "$B/winarny-agent" "$B/winarny-video" linux/hyprland.lua linux/waybar.jsonc "$P" &&
         cp "$B/libwinarny_drv_video.so" "$P/winarny_drv_video.so" &&
         cp "$B/libwinarny_for_hyprland.so" "$P/for-hyprland.so" &&
         cp "$B/libwinarny_for_programs.so" "$P/for-programs.so" &&
-        strip "$P"/winarny-* "$P"/*.so && chmod 755 "$P"/* && chmod 644 "$P/hyprland.lua" &&
+        strip "$P"/winarny-* "$P"/*.so && chmod 755 "$P"/* && chmod 644 "$P/hyprland.lua" "$P/waybar.jsonc" &&
         tar -c --sort=name --mtime=@0 --owner=0 --group=0 -C "$P" . | gzip -9n > "$WINARNY_HOME/linux.tar.gz"
 }
 cargo fmt --all

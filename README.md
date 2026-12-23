@@ -41,9 +41,11 @@ Needs an NVIDIA graphics card with a current driver, and Windows 11.
 - **Firefox** decodes video on the GPU with its sandbox on.
 - **Language:** that of Windows. To choose another, add it to `/etc/locale.gen`, run
   `locale-gen` and name it in `/etc/locale.conf`.
-- **Also installed:** the Thunar file manager, `git` and `fastfetch`.
+- **Also installed:** the Thunar file manager, `git`, `fastfetch`, and the Nerd Fonts
+  symbols, which the status bar needs for its icons.
 
-Your own Hyprland settings go in `~/.config/winarny/hyprland.lua` in Linux. The
+Your own Hyprland settings go in `~/.config/winarny/hyprland.lua` in Linux, and those
+for the status bar, which replace Winarny's, in `~/.config/waybar/config.jsonc`. The
 launcher keeps its settings and log in `%LOCALAPPDATA%\winarny`, and the desktop
 keeps logs in `~/.local/share/winarny/logs`.
 
