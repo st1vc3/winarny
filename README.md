@@ -126,3 +126,7 @@ between 4K, 1080p and 720p. The second line plays 4K for four minutes instead:
 Under `decoders`, `IsHardwareAccelerated=true` means the GPU. YouTube itself
 (part `youtube`) stops sending video to an automated browser after about a
 minute, or after a jump, so longer tests there have to be done by hand.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
