@@ -160,6 +160,10 @@ programs inside. It needs these packages, and a Rust toolchain with the
 
     base-devel rustup mingw-w64-gcc ffnvcodec-headers
 
+GitHub does the same in a new Arch after every push, and then runs the launcher's
+tests on Windows (`.github/workflows/build.yml`). The `winarny.exe` it made is at the
+bottom of the run's page, under **Actions**, for two weeks.
+
 More tests, for a machine with the GPU:
 
 ```powershell

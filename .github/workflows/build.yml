@@ -1,0 +1,78 @@
+# Builds winarny.exe from every push, tests it, and keeps it for two weeks at the
+# bottom of the run's page. What needs a GPU or WSL can't be tested here; see
+# "More tests" in README.md.
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: sh
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The newest Arch, as for those who install it today.
+    container: archlinux:base-devel
+    steps:
+      - name: Install the build tools
+        run: |
+          pacman -Syu --noconfirm --needed git python rustup mingw-w64-gcc ffnvcodec-headers \
+              mesa libglvnd libva libdrm libxkbcommon
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          . ./env.sh
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt \
+              --target x86_64-pc-windows-gnu
+      - name: Look at the formatting
+        run: . ./env.sh && cargo fmt --all --check
+      - name: Build, test and lint
+        run: sh ./check.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winarny
+          path: |
+            winarny.exe
+            THIRD-PARTY.txt
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: launcher-tests
+          path: bin/launcher-tests.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - name: Test the launcher
+        run: |
+          .\launcher-tests.exe
+          exit $LASTEXITCODE
+      - name: Start winarny.exe
+        run: |
+          # It has no console of its own, so its output has to go through a pipe.
+          $said = .\winarny.exe licenses | Out-String
+          if ($LASTEXITCODE -ne 0 -or $said -notmatch 'MIT License') { "It said: $said"; exit 1 }
+          "winarny.exe runs, and has $($said.Length) letters of licenses in it"
