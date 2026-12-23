@@ -1,0 +1,128 @@
+# Winarny
+
+A real Linux desktop (Arch Linux with Hyprland) in a window on Windows, at up
+to 4K and 240 Hz. Linux runs in WSL 2 and draws on the GPU. Its picture is
+encoded there, sent over an encrypted local connection and decoded by the
+Windows program.
+
+## Use
+
+Open `winarny.exe` and press **Start desktop**. If WSL, Arch or programs in it
+are missing, the button says **Install** and the window lists what it will do.
+A first installation downloads about 500 MB.
+
+Needs an NVIDIA graphics card with a current driver, and Windows 11.
+
+| Keys | |
+|---|---|
+| Win+Shift+Q | Close the desktop **and everything open in it**, without asking |
+| Ctrl+Alt+Home | Back to Windows; the desktop keeps running |
+| Win+Q, Win+Enter | Terminal |
+| Win+Space, Win+R | Start a program |
+| Win+E | Files (Thunar) |
+| Win+C | Close a window |
+| Win+V | Let a window float, or put it back |
+| Win+arrows | Go to another window |
+| Win+1 … 0 | Go to a workspace; with Shift, move the window there |
+
+- **Held keys** repeat as set in Windows, not in Hyprland, whose `repeat_rate`
+  is 0 on purpose: over remote control a key's release can come late or never,
+  and Linux would go on repeating it. Shortcuts with the Windows key happen once,
+  however long they are held.
+- **Ctrl+scroll** zooms one step for each notch of the wheel. The small movements
+  of a trackpad or fine wheel are collected until they make a notch. Without
+  Ctrl they scroll as they come.
+- **Clipboard:** text, images and files, both ways, while the desktop is in
+  front.
+- **Sound:** Linux plays through Windows.
+- **Microphone:** open only while a Linux program records. The launcher has a
+  switch; while it is on, any Linux program may record.
+- **Firefox** decodes video on the GPU with its sandbox on.
+- **Language:** that of Windows. To choose another, add it to `/etc/locale.gen`, run
+  `locale-gen` and name it in `/etc/locale.conf`.
+- **Also installed:** the Thunar file manager, `git` and `fastfetch`.
+
+Your own Hyprland settings go in `~/.config/winarny/hyprland.lua` in Linux. The
+launcher keeps its settings and log in `%LOCALAPPDATA%\winarny`, and the desktop
+keeps logs in `~/.local/share/winarny/logs`.
+
+### From a console
+
+```powershell
+.\winarny.exe check                              # what is missing
+.\winarny.exe setup                              # install it
+.\run-desktop.ps1 -Fullscreen -Run "firefox"    # start, and wait for the end
+```
+
+`run-desktop.ps1` only passes its options to `winarny.exe start`, and exists
+because PowerShell doesn't wait for a program without a console.
+
+## Limits
+
+- Not tested: turning on or updating WSL on a PC that needs it, copy-protected
+  streaming, voice calls.
+- Images on the clipboard can have up to 24 MB as PNG and 50 megapixels.
+- Broken video data can still crash the decoder now and then, inside Mesa.
+  Firefox then goes on with the CPU.
+
+## Security
+
+- Every start makes a new random 256-bit key. Both sides need it, and all that
+  is sent is encrypted (Noise protocol, `snow`).
+- The video decoder is a process of its own that can't read your files, use the
+  network or start programs.
+- None of this protects against malware that already runs as you.
+
+## Parts
+
+| Folder | |
+|---|---|
+| `crates/launcher` | `winarny.exe`: the window, setup and start |
+| `crates/host` | The window that shows the desktop, input, sound, clipboard |
+| `crates/proto` | The messages between both sides, and their encryption |
+| `crates/session` | Starts and stops all that the desktop needs in Linux |
+| `crates/agent` | Captures, encodes and sends the desktop |
+| `crates/video` | The locked-in video decoder |
+| `crates/driver` | The VA-API driver that passes Firefox's video to it |
+| `crates/for-hyprland`, `crates/for-programs` | Loaded into Hyprland and its programs so that they use WSL's GPU |
+| `crates/sys` | Definitions generated from C headers |
+| `linux` | Hyprland's settings, and the video tests |
+| `bin` | Tests of the running desktop |
+
+## Build
+
+Everything is built in the `winarny-arch` distro, the Windows program too:
+
+```powershell
+wsl -d winarny-arch sh ./check.sh
+```
+
+That builds, tests, lints and puts a new `winarny.exe` here, with the Linux
+programs inside. It needs these packages, and a Rust toolchain with the
+`x86_64-pc-windows-gnu` target; `env.sh` says where that is kept:
+
+    base-devel rustup mingw-w64-gcc ffnvcodec-headers
+
+More tests, for a machine with the GPU:
+
+```powershell
+wsl -d winarny-arch bash linux/video/test.sh      # compares with CPU decoding
+wsl -d winarny-arch bash linux/video/attack.sh    # tries to break the decoder
+.\bin\launcher-test.ps1
+wsl -d winarny-arch bash bin/clips.sh             # the clips for the next tests, once
+.\bin\browser-test.ps1 'support,v1080' -Seconds 36
+```
+
+The first two need the `vgem` module, which starting the desktop loads.
+
+Streaming in Firefox, in pieces as YouTube does, with five jumps and five changes
+between 4K, 1080p and 720p. The second line plays 4K for four minutes instead:
+
+```powershell
+.\bin\browser-test.ps1 mse -Seconds 82
+.\bin\browser-test.ps1 mse -Seconds 262 -Env 'MSE_STEPS=0 MSE_SECONDS=240'
+```
+
+Under `decoders`, `IsHardwareAccelerated=true` means the GPU. YouTube itself
+(part `youtube`) stops sending video to an automated browser after about a
+minute, or after a jump, so longer tests there have to be done by hand.
