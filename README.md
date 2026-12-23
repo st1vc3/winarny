@@ -5,7 +5,11 @@ to 4K and 240 Hz. Linux runs in WSL 2 and draws on the GPU. Its picture is
 encoded there, sent over an encrypted local connection and decoded by the
 Windows program.
 
+![The Linux desktop with Firefox, a terminal and the file manager](docs/desktop.png)
+
 ## Use
+
+<img src="docs/launcher.png" width="460" alt="The launcher, with its Start desktop button">
 
 Open `winarny.exe` and press **Start desktop**. If WSL, Arch or programs in it
 are missing, the button says **Install** and the window lists what it will do.
@@ -152,6 +156,7 @@ because PowerShell doesn't wait for a program without a console.
 | `crates/sys` | Definitions generated from C headers |
 | `linux` | Settings for Hyprland and the status bar, and the video tests |
 | `bin` | Tests of the running desktop |
+| `docs` | The pictures in this file |
 
 ## Build
 
