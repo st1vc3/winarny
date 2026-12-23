@@ -29,7 +29,9 @@ if "%~2"=="--no-distribution" (echo x>on& exit /b 0)
 if "%~1"=="--list" (echo NixOS& if exist arch echo winarny-arch
 exit /b 0)
 if "%~2"=="archlinux" if exist broken (echo Fehlercode: Wsl/InstallDistro/Service/RegisterDistro/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED& exit /b 1) else (echo x>arch& exit /b 0)
-if "%~1"=="-d" (findstr "useradd" >nul && (echo Package ^(4^) New Version& echo Total Download Size:   446.15 MiB& echo @got 100000000& ping -n 2 127.0.0.1 >nul& echo @got 130000000& ping -n 2 127.0.0.1 >nul& echo @got 160000000& ping -n 3 127.0.0.1 >nul& echo checking keyring...& echo installing firefox...& ping -n 2 127.0.0.1 >nul& echo x>done& exit /b 0)
+if "%~1"=="-d" findstr "^" >in.txt
+if "%~1"=="-d" (findstr /c:"updated=" in.txt >nul && (echo Package ^(2^) Old Version  New Version& echo Total Download Size:   20.00 MiB& echo @got 9000000& ping -n 3 127.0.0.1 >nul& echo checking keyring...& echo upgrading mesa...& ping -n 3 127.0.0.1 >nul& echo upgrading firefox...& echo updated=2& exit /b 0)
+findstr "useradd" in.txt >nul && (echo Package ^(4^) New Version& echo Total Download Size:   446.15 MiB& echo @got 100000000& ping -n 2 127.0.0.1 >nul& echo @got 130000000& ping -n 2 127.0.0.1 >nul& echo @got 160000000& ping -n 3 127.0.0.1 >nul& echo checking keyring...& echo installing firefox...& ping -n 2 127.0.0.1 >nul& echo x>done& exit /b 0)
 echo arch=yes& echo encoder=yes& if exist done (echo missing=& echo user=a) else echo missing=firefox
 )
 exit /b 0
@@ -44,9 +46,11 @@ Set-Content "$d\broken" x; Open-Fake
 "virtualization is off: gave up after $(Wait-For { (Text 1) -eq 'Start desktop' } 15) s"; Shot failed; Close-Fake
 Remove-Item "$d\broken"; Open-Fake; [void](Wait-For { (Text 1) -eq 'Install' } 8)
 [void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 1, 0); Answer; Start-Sleep 3; "installing: $(Text 1)"; Shot installing
-"installed after: $(Wait-For { (Text 1) -eq 'Start desktop' } 20) s"; Shot installed; Close-Fake
+"installed after: $(Wait-For { (Text 1) -eq 'Start desktop' } 20) s"; Shot installed
+[void][L]::PostMessage((Find 'winarny-launcher'), 0x111, 22, 0); Start-Sleep 2; "updating: $(Text 1)"; Shot updating
+"updated after: $(Wait-For { (Text 1) -eq 'Start desktop' } 20) s"; Shot updated; Close-Fake
 'what was asked of wsl.exe:'; Get-Content "$d\calls.txt" | Group-Object | ForEach-Object { "  $($_.Count)x $($_.Name)" }
 Remove-Item $d -Recurse
-$a = 'idle', 'lacking', 'installing', 'failed' | ForEach-Object { [Drawing.Image]::FromFile("$PSScriptRoot\launcher-$_.png") }
-$all = [Drawing.Bitmap]::new($a[0].Width * 2, $a[0].Height * 2); $g = [Drawing.Graphics]::FromImage($all); 0..3 | ForEach-Object { $g.DrawImage($a[$_], ($_ % 2) * $a[0].Width, [math]::Floor($_ / 2) * $a[0].Height, $a[0].Width, $a[0].Height) }; $all.Save("$PSScriptRoot\launcher.png"); $a | ForEach-Object Dispose
+$a = 'idle', 'lacking', 'installing', 'failed', 'updating', 'updated' | ForEach-Object { [Drawing.Image]::FromFile("$PSScriptRoot\launcher-$_.png") }
+$all = [Drawing.Bitmap]::new($a[0].Width * 2, $a[0].Height * 3); $g = [Drawing.Graphics]::FromImage($all); 0..5 | ForEach-Object { $g.DrawImage($a[$_], ($_ % 2) * $a[0].Width, [math]::Floor($_ / 2) * $a[0].Height, $a[0].Width, $a[0].Height) }; $all.Save("$PSScriptRoot\launcher.png"); $a | ForEach-Object Dispose
 Remove-Item "$PSScriptRoot\launcher-*.png"

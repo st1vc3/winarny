@@ -13,6 +13,12 @@ A first installation asks for a Linux user name and a password, and downloads
 about 500 MB. It takes the fastest of Arch's servers, after trying each for a few
 seconds, and the button shows how far it is.
 
+**Update Linux** brings Arch and everything in it, such as Firefox, up to date.
+Nothing does that by itself, so press it now and then, with the desktop closed. An
+update can't be undone with a button. If something no longer works after one, the
+packages from before may still be in `/var/cache/pacman/pkg`, and `pacman -U`
+installs them again.
+
 Needs an NVIDIA graphics card with a current driver, and Windows 11.
 
 | Keys | |
@@ -98,6 +104,7 @@ It counts for all WSL distros together, and from the next start of WSL.
 ```powershell
 .\winarny.exe check                              # what is missing
 .\winarny.exe setup                              # install it, without a password for sudo
+.\winarny.exe update                             # update all of Linux
 .\run-desktop.ps1 -Fullscreen -Run "firefox"    # start, and wait for the end
 ```
 

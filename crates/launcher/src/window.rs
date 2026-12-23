@@ -35,6 +35,7 @@ const FIREFOX: usize = 11;
 const MICROPHONE: usize = 12;
 const LICENSES: usize = 20;
 const ACCOUNT: usize = 21;
+const UPDATE: usize = 22;
 /// Where it says what goes on.
 const STATUS: [i32; 4] = [28, 60, 404, 58];
 
@@ -54,6 +55,7 @@ enum State {
     Idle,
     /// Something has to be installed first.
     Lacking(Vec<Need>),
+    /// Or updating.
     Installing(Child),
     Starting(Child),
     Running(Child),
@@ -66,6 +68,7 @@ struct Launcher {
     firefox: HWND,
     microphone: HWND,
     account: HWND,
+    update: HWND,
     wsl: Wsl,
     /// The name in the Start menu; empty for none.
     entry: String,
@@ -73,9 +76,11 @@ struct Launcher {
     /// What a look at what is installed will find.
     checked: Option<Receiver<Check>>,
     state: State,
-    note: &'static str,
-    /// What to say once the setup that runs is through.
-    done: &'static str,
+    note: String,
+    /// What to say once the setup that runs is through; None for its last step.
+    done: Option<&'static str>,
+    /// What it does, for the button.
+    doing: &'static str,
     step: String,
     progress: Option<Progress>,
     pace: Pace,
@@ -146,11 +151,12 @@ impl Launcher {
         if lacking || account.is_some() {
             self.step.clear();
             self.progress = None;
-            self.done = if lacking {
+            self.doing = "Installing";
+            self.done = Some(if lacking {
                 "Everything is installed. Press the button to start."
             } else {
                 "The password is set. It works with sudo in the Linux terminal."
-            };
+            });
             let child = match account {
                 Some(account) => self.spawn(&["setup", "--account"], Some(account.to_lines()))?,
                 None => self.spawn(&["setup"], None)?,
@@ -206,6 +212,26 @@ impl Launcher {
         self.refresh();
     }
 
+    fn press_update(&mut self) {
+        if self.busy() {
+            return;
+        }
+        // One that an earlier launcher started. SAFETY: looks for a window.
+        if unsafe { FindWindowW(DESKTOP, None) }.is_ok() {
+            self.state = State::Idle;
+            self.note = "Close the desktop first. Its programs would be replaced while they run.".into();
+            return self.refresh();
+        }
+        self.step.clear();
+        self.progress = None;
+        (self.doing, self.done) = ("Updating", None);
+        self.state = match self.spawn(&["update"], None) {
+            Ok(child) => State::Installing(child),
+            Err(e) => State::Failed(format!("{e:#}")),
+        };
+        self.refresh();
+    }
+
     fn toggle(&mut self, which: usize) {
         let choice = match which {
             FULLSCREEN => &mut self.full,
@@ -245,10 +271,10 @@ impl Launcher {
         };
         if let Some(status) = child.try_wait().ok().flatten() {
             self.state = if status.success() {
-                self.note = if installing {
-                    self.done
-                } else {
-                    "The desktop was closed."
+                self.note = match (installing, self.done) {
+                    (true, Some(done)) => done.into(),
+                    (true, None) => read(&self.read_log()).0.into(),
+                    (false, _) => "The desktop was closed.".into(),
                 };
                 State::Idle
             } else if status.code() == Some(NEEDS_SETUP) {
@@ -299,8 +325,8 @@ impl Launcher {
     fn start_text(&self) -> String {
         match (&self.state, self.progress) {
             (State::Lacking(_), _) => "Install".into(),
-            (State::Installing(_), Some(p)) => format!("Installing… {:.0} %", (p.share() * 100.0).floor()),
-            (State::Installing(_), None) => "Installing…".into(),
+            (State::Installing(_), Some(p)) => format!("{}… {:.0} %", self.doing, (p.share() * 100.0).floor()),
+            (State::Installing(_), None) => format!("{}…", self.doing),
             (State::Starting(_), _) => "Starting…".into(),
             (State::Running(_), _) => "Running".into(),
             _ => "Start desktop".into(),
@@ -326,6 +352,9 @@ impl Launcher {
             // Only once it is known whether there is a user already.
             let _ = EnableWindow(self.account, free && self.checked.is_none());
             let _ = InvalidateRect(Some(self.account), None, true);
+            let there = free && self.checked.is_none() && !matches!(self.state, State::Lacking(_));
+            let _ = EnableWindow(self.update, there);
+            let _ = InvalidateRect(Some(self.update), None, true);
             if free && GetForegroundWindow() == self.window {
                 let _ = SetFocus(Some(self.start));
             }
@@ -335,7 +364,7 @@ impl Launcher {
 
     fn status(&self) -> (String, COLORREF) {
         match &self.state {
-            State::Idle => (self.note.into(), DIM),
+            State::Idle => (self.note.clone(), DIM),
             State::Lacking(all) => {
                 let all: Vec<_> = all.iter().map(Need::describe).collect();
                 (
@@ -488,6 +517,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         WM_COMMAND => {
             match w.0 & 0xffff {
                 button @ (START | ACCOUNT) => press(window, button),
+                UPDATE => _ = with(Launcher::press_update),
                 LICENSES => _ = with(|l| l.show_licenses()),
                 which @ (FULLSCREEN | FIREFOX | MICROPHONE) => _ = with(|l| l.toggle(which)),
                 _ => {}
@@ -613,6 +643,7 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
             fullscreen: button(FULLSCREEN, [28, 196, 128, 40])?,
             microphone: button(MICROPHONE, [166, 196, 128, 40])?,
             firefox: button(FIREFOX, [304, 196, 128, 40])?,
+            update: button(UPDATE, [156, 24, 100, 28])?,
             account: button(ACCOUNT, [264, 24, 80, 28])?,
             wsl,
             entry,
@@ -621,15 +652,17 @@ pub fn main(wsl: Wsl, entry: String) -> Result<()> {
             step: String::new(),
             progress: None,
             pace: Pace::default(),
-            done: "",
+            done: None,
+            doing: "",
             state: State::Idle,
-            note: "Arch Linux with Hyprland, in a window of its own.",
+            note: "Arch Linux with Hyprland, in a window of its own.".into(),
             full: true,
             fox: false,
             mic: true,
             fonts: [font(24, 600), font(18, 600), font(14, 400)],
         };
         SetWindowTextW(launcher.account, w!("Account"))?;
+        SetWindowTextW(launcher.update, w!("Update Linux"))?;
         SetWindowTextW(button(LICENSES, [352, 24, 80, 28])?, w!("Licenses"))?;
         if let Ok(kept) = std::fs::read_to_string(launcher.settings()) {
             launcher.full = !kept.contains("fullscreen=false");

@@ -372,7 +372,7 @@ impl Pacman {
             self.installed = 0;
         } else if line.starts_with("Total Download Size") {
             self.loading = line.split_once(':').and_then(|(_, size)| bytes(size));
-            return (Some("Downloading the desktop".into()), None);
+            return (Some("Downloading the packages".into()), None);
         } else if line.starts_with("checking keyring") {
             self.loading = None;
             return (Some("Checking the packages".into()), None);
@@ -390,41 +390,92 @@ impl Pacman {
     }
 }
 
+/// Shell functions for scripts that run pacman.
+const PACMAN: &str = r#"set -e
+export LC_ALL=C.UTF-8 # what it says is read by us
+# The given server goes first, unless the user chose others.
+prefer() {
+    list=/etc/pacman.d/mirrorlist
+    if [ -n "$1" ] && ! grep "^ *Server" $list | grep -qv "\.mirror\.pkgbuild\.com/"; then
+        { grep "//$1/" $list; grep -v "//$1/" $list; } > $list.new && mv $list.new $list
+    fi
+}
+size() { du -sb /var/cache/pacman/pkg 2> /dev/null | cut -f1; }
+# Runs a command, and says meanwhile how much is loaded.
+watched() {
+    had=$(size)
+    while kill -0 $$ 2> /dev/null; do
+        echo "@got $(($(size) - had))"
+        sleep 1
+    done < /dev/null &
+    watch=$!
+    trap "kill $watch 2> /dev/null" EXIT
+    code=0
+    "$@" < /dev/null || code=$?
+    kill $watch
+    trap - EXIT
+    return $code
+}
+"#;
+
+/// Runs a script with these functions, and tells how far pacman is.
+fn follow(wsl: &Wsl, script: &str) -> Result<String> {
+    let pacman = Mutex::new(Pacman::default());
+    wsl.script(&format!("{PACMAN}{script}"), |line| {
+        if !line.starts_with("@got ") {
+            println!("{line}");
+        }
+        let mut pacman = pacman.lock().unwrap_or_else(|e| e.into_inner());
+        let (step, progress) = pacman.hear(line);
+        step.iter().for_each(|s| say(s));
+        progress.into_iter().for_each(Progress::tell);
+    })
+}
+
+/// Updates all of Arch, and gives how many packages are new. Arch only works if
+/// all of it is of the same age, so there is no choice of some.
+pub fn update(wsl: &Wsl) -> Result<usize> {
+    let server = fastest(wsl).unwrap_or_default();
+    say("Looking for updates");
+    let script = format!(
+        r#"prefer "{server}"
+# What an update that was cut off left behind; pacman would wait for it forever.
+lock=/var/lib/pacman/db.lck
+if [ -e $lock ] && ! pidof pacman > /dev/null; then rm -f $lock; fi
+before=$(mktemp)
+pacman -Q > $before
+# The newest packages may be signed with keys that only a newer keyring has.
+watched pacman -Sy --noconfirm --needed --noprogressbar archlinux-keyring
+watched pacman -Su --noconfirm --noprogressbar
+echo "updated=$(pacman -Q | grep -cvxFf $before)"
+rm -f $before
+"#
+    );
+    let said = follow(wsl, &script).context("updating Linux")?;
+    let count = said.lines().rev().find_map(|l| l.strip_prefix("updated="));
+    count
+        .and_then(|n| n.parse().ok())
+        .context("Linux doesn't say what was updated")
+}
+
 /// Puts the programs and the user into the distro. Does no harm if they are
 /// there already.
 fn furnish(wsl: &Wsl, name: &str, server: Option<&str>) -> Result<()> {
     say("Installing the desktop. This takes a few minutes.");
     let server = server.unwrap_or_default();
     let script = format!(
-        "set -e
-export LC_ALL=C.UTF-8 # what it says is read below
-if ! pacman-key --list-keys > /dev/null 2>&1; then
+        "if ! pacman-key --list-keys > /dev/null 2>&1; then
     echo '> Preparing the keys that packages are checked with'
     pacman-key --init < /dev/null
     pacman-key --populate < /dev/null
 fi
 if [ -n \"$(pacman -T {PROGRAMS})\" ]; then
-    # The fastest server goes first, unless the user chose others.
-    list=/etc/pacman.d/mirrorlist
-    if [ -n \"{server}\" ] && ! grep '^ *Server' $list | grep -qv '\\.mirror\\.pkgbuild\\.com/'; then
-        {{ grep '//{server}/' $list; grep -v '//{server}/' $list; }} > $list.new && mv $list.new $list
-    fi
-    # Says how much is loaded, until this script ends.
-    size() {{ du -sb /var/cache/pacman/pkg 2> /dev/null | cut -f1; }}
-    had=$(size)
-    while kill -0 $$ 2> /dev/null; do
-        echo \"@got $(($(size) - had))\"
-        sleep 1
-    done < /dev/null &
-    watch=$!
-    trap 'kill $watch 2> /dev/null' EXIT
+    prefer \"{server}\"
     # Arch only works if all of it is of the same age. So this adds what is
     # missing at the age of the rest, and updates all only if that is gone
     # from the servers, or on a new Arch.
     add='--noconfirm --needed --noprogressbar {PROGRAMS}'
-    [ -e /var/lib/pacman/sync/extra.db ] && pacman -S $add < /dev/null || pacman -Syu $add < /dev/null
-    kill $watch
-    trap - EXIT
+    [ -e /var/lib/pacman/sync/extra.db ] && watched pacman -S $add || watched pacman -Syu $add
 fi
 echo '> Finishing'
 if ! getent passwd 1000 > /dev/null; then
@@ -436,17 +487,7 @@ fi
 usermod --append --groups input,render,video \"$(getent passwd 1000 | cut -d: -f1)\"
 "
     );
-    let pacman = Mutex::new(Pacman::default());
-    wsl.script(&script, |line| {
-        if !line.starts_with("@got ") {
-            println!("{line}");
-        }
-        let mut pacman = pacman.lock().unwrap_or_else(|e| e.into_inner());
-        let (step, progress) = pacman.hear(line);
-        step.iter().for_each(|s| say(s));
-        progress.into_iter().for_each(Progress::tell);
-    })
-    .context("installing the desktop")?;
+    follow(wsl, &script).context("installing the desktop")?;
     say("Setting up the language");
     set_language(wsl)
 }
@@ -610,7 +651,7 @@ mod tests {
         assert_eq!(p.hear("@got 5"), (None, None));
         p.hear("Package (2)       Old Version  New Version  Net Change  Download Size");
         let (step, _) = p.hear("Total Download Size:    446.15 MiB");
-        assert_eq!(step.as_deref(), Some("Downloading the desktop"));
+        assert_eq!(step.as_deref(), Some("Downloading the packages"));
         let half = Progress::new(Unit::Bytes, 1 << 20, 467_822_182);
         assert_eq!(p.hear("@got 1048576"), (None, half));
         assert_eq!(p.hear("Total Installed Size:  1698.42 MiB"), (None, None));

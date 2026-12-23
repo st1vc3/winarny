@@ -2,6 +2,7 @@
 //! that starts the desktop, or first installs what that needs. The same
 //! program does each of these when it is told to, in a process of its own:
 //!   winarny setup    installs what is missing
+//!   winarny update   updates all of Linux
 //!   winarny start    runs the desktop
 //!   winarny show     is the window that shows the desktop
 //!   winarny uninstall removes it again
@@ -74,6 +75,8 @@ mod app {
             #[arg(long)]
             account: bool,
         },
+        /// Update Arch and all programs in it.
+        Update,
         /// Say what is missing.
         Check,
         /// Run the desktop.
@@ -107,6 +110,24 @@ mod app {
         Ok(0)
     }
 
+    fn update(wsl: &Wsl) -> anyhow::Result<i32> {
+        match setup::check(wsl) {
+            setup::Check::Ready(_) => {}
+            setup::Check::Cannot(why) => anyhow::bail!(why),
+            setup::Check::Needs(_) => {
+                println!("Error: Linux has to be set up first. Open winarny.exe, or run: winarny setup");
+                return Ok(start::NEEDS_SETUP);
+            }
+        }
+        // The window shows this last step.
+        match setup::update(wsl)? {
+            0 => println!("> Linux is up to date. There was nothing new."),
+            1 => println!("> Linux is up to date. One package was updated."),
+            n => println!("> Linux is up to date. {n} packages were updated."),
+        }
+        Ok(0)
+    }
+
     pub fn main() -> i32 {
         let mut args = std::env::args_os();
         if args.len() > 1 {
@@ -134,6 +155,7 @@ mod app {
             },
             Some(What::Start(options)) => result(start::run(&wsl, &options)),
             Some(What::Setup { account }) => result(set_up(&wsl, account)),
+            Some(What::Update) => result(update(&wsl)),
             Some(What::Check) => {
                 match setup::check(&wsl) {
                     setup::Check::Ready(_) => println!("Everything is there."),
