@@ -14,7 +14,7 @@ const OLDEST: (u32, u32, u32) = (2, 7, 0);
 
 const PROGRAMS: &str = "hyprland labwc mesa foot fuzzel waybar acl pipewire pipewire-pulse wireplumber libpulse libva \
      libxkbcommon dbus iproute2 kmod xorg-xwayland ttf-dejavu ttf-nerd-fonts-symbols firefox fastfetch git sudo \
-     thunar gvfs tumbler";
+     thunar gvfs tumbler wl-clipboard";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Need {
