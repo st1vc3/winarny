@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    # check.sh, as it runs in the winarny-arch WSL distro: the Linux programs,
+    # winarny.exe cross-built with mingw, the tests and clippy. The GPU tests
+    # in the README need a Windows machine with the graphics card.
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git python rustup mingw-w64-gcc ffnvcodec-headers mesa libva libdrm
+      - uses: actions/checkout@v7
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/share/winarny/cargo/registry
+            ~/.local/share/winarny/cargo/git
+            ~/.local/share/winarny/target
+            ~/.local/share/winarny/target-win
+            ~/.local/share/winarny/target-lint
+          key: winarny-${{ hashFiles('Cargo.lock') }}
+          restore-keys: winarny-
+      - run: . ./env.sh && rustup default stable && rustup component add clippy rustfmt && rustup target add x86_64-pc-windows-gnu
+      - run: sh ./check.sh
+      - name: Formatted, and THIRD-PARTY.txt up to date
+        run: git diff --exit-code
