@@ -149,6 +149,43 @@ because PowerShell doesn't wait for a program without a console.
 - Broken video data can still crash the decoder now and then, inside Mesa.
   Firefox then goes on with the CPU.
 
+## To do: less delay
+
+It takes 17 to 19 ms from Linux drawing a picture to it being on the screen.
+Measured on 2026-12-24 with 0.1.5, in 4K at 240 Hz on an RTX 4070 Ti (medians):
+
+| Step | Time | Name in the output |
+|---|---|---|
+| Drawn until encoded | 9 ms | `encode` |
+| To Windows | 0.2 ms | `send` |
+| Handing it to the decoder | 0.3 ms | `decode call` |
+| Finishing it and waiting for the screen | 6 to 9 ms | `decoded to on screen` |
+
+To measure it again, with nothing else open. The mouse moves by itself:
+
+```powershell
+.\run-desktop.ps1 -Fullscreen -NoMicrophone -Seconds 14 -Run 'foot' -HostOptions '--demo','pause','--ahead','2'
+```
+
+Compare `TOTAL drawn to on screen`, and also `time between shown frames` and
+`decoded but replaced`, which show whether it got less smooth.
+
+What to try, in this order:
+
+1. **Encoding** (`crates/agent/src/nvenc.rs`). First find out how much of the 9 ms
+   is encoding, and how much is copying and waiting: a new picture comes every
+   4.2 ms, so several overlap. Then set `splitEncodeMode`, which lets two encoder
+   units share a picture. We don't set it yet; the driver may do so by itself.
+2. **Waiting for the screen** (`crates/host/src/screen.rs`). `--ahead 1` instead of 2
+   saved 2 to 3 ms, but skipped about 60 of 2,400 pictures instead of 10. It could
+   become a "low delay" switch in the launcher.
+3. **Not waiting for the refresh**, by presenting with tearing allowed. Only as a
+   choice, as the picture can then show breaks in fast movement.
+
+A guess at what is possible: 12 to 14 ms. After a change, also run `check.sh` and the
+YouTube test (`.\bin\browser-test.ps1 youtube -Seconds 60`), for smooth video and GPU
+decoding.
+
 ## Security
 
 - Every start makes a new random 256-bit key. Both sides need it, and all that
