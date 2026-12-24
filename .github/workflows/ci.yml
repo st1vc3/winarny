@@ -28,5 +28,7 @@ jobs:
           restore-keys: winarny-
       - run: . ./env.sh && rustup default stable && rustup component add clippy rustfmt && rustup target add x86_64-pc-windows-gnu
       - run: sh ./check.sh
-      - name: Formatted, and THIRD-PARTY.txt up to date
-        run: git diff --exit-code
+      # THIRD-PARTY.txt names the Rust version and every crate's: check.sh
+      # writes it afresh before each build, so only the code has to match.
+      - name: Formatted
+        run: git diff --exit-code -- . ':!THIRD-PARTY.txt'
