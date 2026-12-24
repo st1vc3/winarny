@@ -225,6 +225,9 @@ programs inside. It needs these packages, and a Rust toolchain with the
 
     base-devel rustup mingw-w64-gcc ffnvcodec-headers mesa libva libdrm libxkbcommon wayland
 
+GitHub runs the same `check.sh` on every push and pull request, in an Arch Linux
+container, and then fails if it changed any code, which means the code wasn't formatted.
+
 More tests, for a machine with the GPU:
 
 ```powershell
