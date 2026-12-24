@@ -1,5 +1,5 @@
 # The build settings, for a shell in the winarny-arch WSL distro: . ./env.sh
-# Packages: rustup mingw-w64-gcc ffnvcodec-headers base-devel
+# Packages: base-devel rustup mingw-w64-gcc ffnvcodec-headers mesa libva libdrm libxkbcommon wayland
 # Rust itself, its cache and the build output stay under ~/.local/share/winarny.
 export WINARNY_HOME="$HOME/.local/share/winarny"
 export RUSTUP_HOME="$WINARNY_HOME/rustup" CARGO_HOME="$WINARNY_HOME/cargo"

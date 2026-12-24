@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel git python rustup mingw-w64-gcc ffnvcodec-headers mesa libva libdrm
+      - run: pacman -Syu --noconfirm --needed git python base-devel rustup mingw-w64-gcc ffnvcodec-headers mesa libva libdrm libxkbcommon wayland
       - uses: actions/checkout@v7
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/cache@v6

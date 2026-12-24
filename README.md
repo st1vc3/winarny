@@ -223,7 +223,7 @@ That builds, tests, lints and puts a new `winarny.exe` here, with the Linux
 programs inside. It needs these packages, and a Rust toolchain with the
 `x86_64-pc-windows-gnu` target; `env.sh` says where that is kept:
 
-    base-devel rustup mingw-w64-gcc ffnvcodec-headers
+    base-devel rustup mingw-w64-gcc ffnvcodec-headers mesa libva libdrm libxkbcommon wayland
 
 More tests, for a machine with the GPU:
 
