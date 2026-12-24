@@ -5,8 +5,8 @@ to 4K and 240 Hz. Linux runs in WSL 2 and draws on the GPU. Its picture is
 encoded there, sent over an encrypted local connection and decoded by the
 Windows program.
 
-> **This is a beta.** It works well on the PC it's made on, but has hardly been tested on
-> others, above all on ones without WSL. If something goes wrong, please
+> **This is a beta.** It works well on the PC it's made on, but hasn't been tested on
+> others yet, or on one without WSL. If something goes wrong, please
 > [open an issue](https://github.com/st1vc3/winarny/issues).
 
 **[Download winarny.exe](https://github.com/st1vc3/winarny/releases/latest/download/winarny.exe)**
